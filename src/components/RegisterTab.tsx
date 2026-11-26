@@ -331,24 +331,7 @@ export function RegisterTab({
           </div>
 
           {inputMode === "file" ? (
-            <div
-              className={`dropzone${isDragging ? " dropzone-active" : ""}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-            >
+            <>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -358,15 +341,34 @@ export function RegisterTab({
                   if (f) void handleFileSelected(f);
                 }}
               />
-              <div style={{ fontWeight: 500, fontSize: "0.92rem" }}>
-                {fileBytes
-                  ? `${subjectName} (${fileBytes.byteLength.toLocaleString()} bytes)`
-                  : "Drop any file here, or click to select"}
+              <div
+                className={`dropzone${isDragging ? " dropzone-active" : ""}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+              >
+                <div style={{ fontWeight: 500, fontSize: "0.92rem" }}>
+                  {fileBytes
+                    ? `${subjectName} (${fileBytes.byteLength.toLocaleString()} bytes)`
+                    : "Drop any file here, or click to select"}
+                </div>
+                <div className="field-hint" style={{ marginTop: "0.35rem" }}>
+                  Code, prose, images, audio, PDFs, or archives. Hashed locally; zero bytes uploaded.
+                </div>
               </div>
-              <div className="field-hint" style={{ marginTop: "0.35rem" }}>
-                Code, prose, images, audio, PDFs, or archives. Hashed locally; zero bytes uploaded.
-              </div>
-            </div>
+            </>
           ) : (
             <div>
               <label htmlFor="reg-text" className="field-label">

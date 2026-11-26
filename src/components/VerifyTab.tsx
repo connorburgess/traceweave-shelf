@@ -170,6 +170,19 @@ export function VerifyTab({
         <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <div>
             <div className="field-label">1. Registration bundle (.bundle.json)</div>
+            <input
+              ref={bundleInputRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: "none" }}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  setBundleName(f.name);
+                  setBundleJson(await f.text());
+                }
+              }}
+            />
             <div
               className="dropzone"
               onDragOver={(e) => e.preventDefault()}
@@ -191,19 +204,6 @@ export function VerifyTab({
                 }
               }}
             >
-              <input
-                ref={bundleInputRef}
-                type="file"
-                accept=".json,application/json"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    setBundleName(f.name);
-                    setBundleJson(await f.text());
-                  }
-                }}
-              />
               <div style={{ fontWeight: 500, fontSize: "0.9rem" }}>
                 {bundleName || "Drop .bundle.json here, or click to select"}
               </div>
@@ -224,6 +224,18 @@ export function VerifyTab({
 
           <div>
             <div className="field-label">2. Artifact file (optional, for byte-match check)</div>
+            <input
+              ref={artifactInputRef}
+              type="file"
+              style={{ display: "none" }}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  setArtifactName(f.name);
+                  setArtifactBytes(new Uint8Array(await f.arrayBuffer()));
+                }
+              }}
+            />
             <div
               className="dropzone"
               style={{ padding: "0.9rem" }}
@@ -246,18 +258,6 @@ export function VerifyTab({
                 }
               }}
             >
-              <input
-                ref={artifactInputRef}
-                type="file"
-                style={{ display: "none" }}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    setArtifactName(f.name);
-                    setArtifactBytes(new Uint8Array(await f.arrayBuffer()));
-                  }
-                }}
-              />
               <div style={{ fontSize: "0.86rem", fontWeight: 500 }}>
                 {artifactBytes
                   ? `${artifactName} (${artifactBytes.byteLength.toLocaleString()} bytes)`
