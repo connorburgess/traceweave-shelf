@@ -77,8 +77,10 @@ export function ShelfTab({
         <div>
           <h1 className="section-title">Your Shelf</h1>
           <p className="section-lead">
-            Signed registration cards held locally in this browser. Each card records exact bytes,
-            a cryptographic signature, and a portable <span className="mono">tw1-</span> reference.
+            Registration cards held locally in this browser. Each card names exact bytes by digest
+            and stores a registration bundle and a portable <span className="mono">tw1-</span> reference.
+            Pasted and sample text is also retained locally; uploaded file bytes are not stored on cards.
+            Imported card claims are not verified by this display.
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>

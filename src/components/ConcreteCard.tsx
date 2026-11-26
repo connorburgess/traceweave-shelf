@@ -57,10 +57,10 @@ export function ConcreteCard({
 
   const statusText =
     card.timeStatus === "quorum-met" && card.notAfterUtc
-      ? `No later than ${card.notAfterUtc}`
+      ? `Card claim: no later than ${card.notAfterUtc}`
       : card.timeStatus === "single-source" && card.notAfterUtc
-        ? `No later than ${card.notAfterUtc} · 1 source`
-        : "Signed locally · No external time source";
+        ? `Card claim: no later than ${card.notAfterUtc} · 1 source`
+        : "Card claim: signed locally · No external time source";
 
   return (
     <article className="concrete-card" aria-label={`Registration card for ${card.title}`}>
@@ -182,7 +182,7 @@ export function ConcreteCard({
                 className="btn btn-sm"
                 onClick={() => onVerify(card)}
               >
-                Verify
+                Verify registration
                 <ArrowUpRightIcon size={13} />
               </button>
             )}

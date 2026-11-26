@@ -189,7 +189,7 @@ export function ShelfApp() {
               [
                 { id: "shelf", label: "Shelf", count: cards.length },
                 { id: "register", label: "Register" },
-                { id: "verify", label: "Verify" },
+                { id: "verify", label: "Verify registration" },
                 { id: "compare", label: "Compare" },
               ] as Array<{ id: TabId; label: string; count?: number }>
             ).map((tab) => (
@@ -260,10 +260,10 @@ export function ShelfApp() {
       <div className="local-strip">
         <div className="container local-strip-inner">
           <span>
-            Runs entirely in your browser · Stored locally on this device · Zero server copy
+            Stored in this browser · This application creates no server copy · Backups are separate copies
           </span>
           <span className="mono">
-            Offline WASM verifier · Traceweave Spec draft-5
+            Offline WASM registration verifier · traceweave-registration-draft-5
           </span>
         </div>
       </div>

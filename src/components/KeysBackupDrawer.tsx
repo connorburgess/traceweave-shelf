@@ -121,8 +121,10 @@ export function KeysBackupDrawer({
             Backup &amp; Portability
           </div>
           <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--tw-text-muted)" }}>
-            Your signing keys and cards are stored only in this browser with zero server copy.
-            Export a JSON backup to keep a copy or move to another device.
+            Your signing keys and cards are stored in this browser; this application creates no server copy.
+            Exported JSON backups include your signing private keys without encryption.
+            Pasted and sample artifact text retained on cards is also included.
+            Export a backup to keep a separate copy or move to another device.
           </p>
           <div className="mono" style={{ fontSize: "0.75rem", color: "var(--tw-text-muted)" }}>
             {lastBackupAt ? `Last backup exported: ${lastBackupAt}` : "No backup exported from this browser yet."}

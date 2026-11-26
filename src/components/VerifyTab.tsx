@@ -127,7 +127,7 @@ export function VerifyTab({
     <div>
       <div className="section-header">
         <div>
-          <h1 className="section-title">Verify</h1>
+          <h1 className="section-title">Verify registration bundle</h1>
           <p className="section-lead">
             Inspect any <span className="mono">.bundle.json</span> registration offline using the
             Traceweave WASM verifier and your local trust policy. Optionally supply the artifact
@@ -332,7 +332,7 @@ export function VerifyTab({
               disabled={running || !bundleJson.trim()}
               onClick={() => void executeVerify(bundleJson, artifactBytes, allowSimulated)}
             >
-              {running ? "Verifying offline…" : "Verify offline"}
+              {running ? "Verifying registration…" : "Verify registration bundle"}
               <ArrowUpRightIcon size={14} />
             </button>
           </div>
@@ -449,12 +449,13 @@ export function VerifyTab({
                   color: "var(--tw-text-muted)",
                 }}
               >
-                Offline Verification Output
+                Offline Registration Verification Output
               </div>
               <p style={{ margin: 0, color: "var(--tw-text-muted)", fontSize: "0.9rem" }}>
                 Drop a <span className="mono">.bundle.json</span> file on the left (or pick one of
-                your Shelf cards above) to run deterministic verification in WebAssembly. Zero
-                network requests are made.
+                your Shelf cards above) to run registration verification in WebAssembly. After the
+                WASM assets load, verification uses your supplied bundle, artifact and policy
+                locally without contacting a verification service.
               </p>
               <LimitsBlock />
             </div>

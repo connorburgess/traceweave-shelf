@@ -69,8 +69,11 @@ export function CompareTab() {
         <div>
           <h1 className="section-title">Compare</h1>
           <p className="section-lead">
-            Run deterministic local extraction, catalogue construction, and seed-merge comparison
-            across all 5 frozen Traceweave profiles via WebAssembly.
+            Run local extraction, catalogue construction, and seed-merge comparison using one of
+            five frozen Traceweave profiles via WebAssembly. Complete Shelf parity has not
+            been independently verified. Experimental draft. A fingerprint or a match is not
+            proof of ownership, authorship or copying. A catalogue made today says nothing
+            about when the content existed; timestamped, signed records are M4.
           </p>
         </div>
         <button

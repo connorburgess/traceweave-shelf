@@ -574,7 +574,7 @@ export function RegisterTab({
                 marginBottom: "0.5rem",
               }}
             >
-              {createdCard ? "Signed card (saved to Shelf)" : "Live Cast Concrete Split-Slab preview"}
+              {createdCard ? "Signed card (saved to Shelf)" : "Unsigned preview — card claims below are illustrative"}
             </div>
             <ConcreteCard
               card={previewCard}
@@ -599,7 +599,7 @@ export function RegisterTab({
                   className="btn btn-sm"
                   onClick={() => onVerifyCard(createdCard)}
                 >
-                  Open in Verify
+                  Open in Verify registration
                   <ArrowUpRightIcon size={13} />
                 </button>
               </div>

@@ -11,12 +11,12 @@ function escapeHtml(input: string): string {
 
 export function cardFixedRecordLine(card: ShelfCard): string {
   if (card.timeStatus === "quorum-met" && card.notAfterUtc) {
-    return `A key signed these exact bytes no later than ${card.notAfterUtc}.`;
+    return `Card claim (not verified): a key signed a statement naming these bytes no later than ${card.notAfterUtc}.`;
   }
   if (card.timeStatus === "single-source" && card.notAfterUtc) {
-    return `A key signed these exact bytes no later than ${card.notAfterUtc} (according to one time source only).`;
+    return `Card claim (not verified): a key signed a statement naming these bytes no later than ${card.notAfterUtc} (according to one time source only).`;
   }
-  return "A key signed a statement naming these bytes. No proved time for this key.";
+  return "Card claim (not verified): a key signed a statement naming these bytes. Card reports no proved time for this key.";
 }
 
 export function cardAiUseLine(card: ShelfCard): string | null {
