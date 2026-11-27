@@ -14,13 +14,16 @@ Only exact recomputed **body** bytes are downloadable. The pinned API does not c
 
 ## Bounds and lifecycle
 
-Implementation caps, not WEB.6 budgets: loaded report/body 8,388,608 bytes; catalogue 4,194,304 bytes and 1,000 entries each; comparison config 65,536 bytes; combined loaded document and all dependencies 8,388,608 bytes; recomputed body 8,388,608 bytes, checked after construction. An input at its individual cap can exceed the aggregate cap once dependencies are included. Chunked reads reuse the existing bounded reader. Metadata is checked in the component/worker and raw byte lengths rechecked by the helper. Validated catalogue fields alone are inspected for entry-count limits. The output limit is not an allocation/peak-memory guarantee.
+Implementation caps, not WEB.6 budgets: loaded report/body 4,194,304 bytes; catalogue 4,194,304 bytes and 1,000 entries each; comparison config 65,536 bytes; combined loaded document and all dependencies 8,388,608 bytes; recomputed body 8,388,608 bytes, checked after construction. An input at its individual cap can exceed the aggregate cap once dependencies are included. Chunked reads reuse the existing bounded reader. Metadata is checked in the component/worker and raw byte lengths rechecked by the helper. Validated catalogue fields alone are inspected for entry-count limits. The output limit is not an allocation/peak-memory guarantee.
 
-A disposable worker runs the synchronous engine. Cancel/unmount terminate the worker, worker identity checks discard stale callbacks, and input/format changes or new runs remove old outputs. Native labelled controls and status/error announcements are used. The escaped text preview is capped at 20,000 characters; downloads retain exact body bytes. No inputs/results are persisted by this flow. First asset loading requires availability; this does not certify offline reload or network-attempt privacy. No baseline, conformance or performance acceptance is claimed.
+A disposable worker runs the synchronous engine. Cancel/navigation/unmount invalidate the shared F/C/V lease and terminate the owned worker, identity checks discard stale success/error/finally callbacks, and input/format changes or new runs remove old outputs. Native labelled controls and status/error announcements are used. The escaped text preview is capped at 20,000 characters; downloads retain exact body bytes. No inputs/results are persisted by this flow. First asset loading requires availability; this does not certify offline reload or network-attempt privacy. No baseline, conformance or performance acceptance is claimed.
+
+See [Batch A admission/lifecycle/observation limits](web6-batch-a.md). The 4 MiB loaded-document cap is separate from the unchanged 8 MiB recomputed-body export cap.
 
 ## Existing-tool checks
 
 ```sh
+TRACEWEAVE_PRIVATE_DIR="$(mktemp -d)" \
 TRACEWEAVE_CLI=/absolute/path/to/provisioned/stamped/traceweave npm run test:report-replay
 npm run lint
 npm run typecheck

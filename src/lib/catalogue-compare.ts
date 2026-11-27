@@ -1,11 +1,12 @@
+import { observeCall } from "./core-observation";
+import type { CoreObservation } from "./core-observation";
 import type { TraceweaveWasmInstance } from "./wasm";
 import { COMPARE_PROFILES } from "./wasm";
-import { EXTENSIONS, FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT } from "./fingerprint";
+import { EXTENSIONS } from "./fingerprint";
+import { FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT, CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument, sourceFrameBytes, checkCombined } from "./core-admission";
+export { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./core-admission";
 import type { SourceMetadata } from "./fingerprint";
 
-export const CATALOGUE_LIMIT = 4_194_304;
-export const CONFIG_LIMIT = 65_536;
-export const ENTRY_LIMIT = 1000;
 export interface CompareSelection {
   mode: "catalogues" | "sources";
   reference: SourceMetadata | null;
@@ -21,10 +22,6 @@ export interface CatalogueComparisonResult {
   bytes: Uint8Array; bodySha256: string; preview: string; truncated: boolean;
   status: string; rejection?: string; pairCount: number;
   candidateCatalogue?: Uint8Array;
-}
-export function checkDocument(file: SourceMetadata | null, limit: number, label: string): asserts file is SourceMetadata {
-  if (!file) throw new Error(`Select ${label}.`);
-  if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > limit) throw new Error(`${label}: maximum ${limit.toLocaleString("en-US")} bytes; refused before reading.`);
 }
 export function admitCandidateSourceMetadata(sources: SourceMetadata[]) {
   if (!sources.length || sources.length > FILE_LIMIT) throw new Error(`Select 1–${FILE_LIMIT} candidate source files.`);
@@ -47,14 +44,23 @@ export function admitComparison(selection: CompareSelection) {
   } else {
     checkDocument(selection.extractionConfig, CONFIG_LIMIT, "candidate extraction configuration");
     admitCandidateSourceMetadata(selection.sources);
-    total += selection.extractionConfig.size + selection.sources.reduce((sum, f) => sum + f.size + new TextEncoder().encode(f.name).length, 0);
+    total += selection.extractionConfig.size + sourceFrameBytes(selection.sources);
   }
-  if (total > INPUT_LIMIT) throw new Error(`Combined input bytes exceed ${INPUT_LIMIT.toLocaleString("en-US")} (documents, sources, configurations and source IDs).`);
+  checkCombined(total);
 }
-export async function readComparisonFile(file: File, limit: number) {
+export async function readComparisonFile(file: File, limit: number, observation?: CoreObservation) {
   checkDocument(file, limit, file.name);
+  observation?.emit("allocation","start",file.size);
   const out = new Uint8Array(file.size);
-  for (let offset = 0; offset < file.size; offset += READ_CHUNK) out.set(new Uint8Array(await file.slice(offset, Math.min(offset + READ_CHUNK, file.size)).arrayBuffer()), offset);
+  observation?.emit("allocation","end",file.size);
+  for (let offset=0;offset<file.size;offset+=READ_CHUNK) {
+    const end=Math.min(offset+READ_CHUNK,file.size);
+    observation?.emit("read","start",end-offset);
+    const bytes=new Uint8Array(await file.slice(offset,end).arrayBuffer());
+    observation?.emit("read","end",bytes.length);
+    if(bytes.length!==end-offset)throw new Error("Input read length changed; no output available.");
+    out.set(bytes,offset);
+  }
   return out;
 }
 function boundCatalogue(tw: TraceweaveWasmInstance, bytes: Uint8Array) {
@@ -66,35 +72,53 @@ function boundCatalogue(tw: TraceweaveWasmInstance, bytes: Uint8Array) {
     if (catalogue.artifacts.length > ENTRY_LIMIT) throw new Error(`Catalogue exceeds ${ENTRY_LIMIT} entries.`);
   }
 }
-export function compareCatalogues(tw: TraceweaveWasmInstance, config: Uint8Array, reference: Uint8Array, candidate: Uint8Array): CatalogueComparisonResult {
+export function compareCatalogues(tw: TraceweaveWasmInstance, config: Uint8Array, reference: Uint8Array, candidate: Uint8Array, observation?: CoreObservation): CatalogueComparisonResult {
   if (config.length > CONFIG_LIMIT || config.length + reference.length + candidate.length > INPUT_LIMIT) throw new Error("Comparison configuration or combined inputs exceed the byte limit.");
+  let outputStarted=false;
   try {
     boundCatalogue(tw, reference); boundCatalogue(tw, candidate);
-    const bytes = tw.compare(config, reference, candidate);
+    const bytes = observeCall(observation,"compare",()=>tw.compare(config, reference, candidate));
+    outputStarted=true;
+    observation?.emit("output","start",bytes.length);
     if (bytes.length > OUTPUT_LIMIT) throw new Error("Report body exceeds the 8,388,608 byte download limit.");
     if (!tw.validate("body", bytes).ok) throw new Error("Engine returned an invalid report body; no download offered.");
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const body = JSON.parse(text);
     return { bytes, bodySha256: tw.sha256Hex(bytes), status: body.status, rejection: body.rejection?.code, pairCount: body.pairs?.length ?? 0, preview: text.slice(0, 20000), truncated: text.length > 20000 };
-  } finally { tw.clearOutput(); }
+  } finally { if(outputStarted)observation?.emit("output","end"); tw.clearOutput(); }
 }
-export function candidateFromSources(tw: TraceweaveWasmInstance, config: Uint8Array, sources: Array<{ name: string; bytes: Uint8Array }>) {
+export function candidateFromSources(tw: TraceweaveWasmInstance, config: Uint8Array, sources: Array<{ name: string; bytes: Uint8Array }>, observation?: CoreObservation) {
   if (config.length > CONFIG_LIMIT) throw new Error("Extraction configuration exceeds the byte limit.");
   if (!tw.validate("extraction-config", config).ok) throw new Error("Invalid or unsupported extraction configuration; sources were not extracted.");
-  const cfg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(config));
-  const profile = Object.values(COMPARE_PROFILES).find(p => p.wasmProfile === cfg.profile && p.profileVersion === cfg.profileVersion && p.contract === cfg.contract);
-  if (!profile) throw new Error("This source-file path supports only the five existing frozen Shelf profiles.");
-  admitCandidateSourceMetadata(sources.map(s => ({name:s.name,size:s.bytes.length})));
-  if (config.length + sources.reduce((n,s)=>n+s.bytes.length+new TextEncoder().encode(s.name).length,0) > INPUT_LIMIT) throw new Error("Candidate source inputs exceed the combined byte limit.");
-  for (const s of sources) if (!s.name.endsWith(EXTENSIONS[profile.id]) || s.bytes.length > Math.min(SOURCE_LIMIT, cfg.maxInputBytes)) throw new Error(`${s.name}: wrong extension for selected configuration or above its effective source byte cap.`);
+  const metadata = sources.map(s => ({name:s.name,size:s.bytes.length}));
+  admitCandidateSourceMetadata(metadata);
+  checkCombined(config.length + sourceFrameBytes(metadata));
+  admitConfiguredSources(tw, config, metadata);
+  let outputStarted=false;
   try {
-    const bytes = tw.buildCatalogueFromSources(config, sources.map(s => ({id:s.name,bytes:s.bytes})));
+    const bytes = observeCall(observation,"build",()=>tw.buildCatalogueFromSources(config, sources.map(s => ({id:s.name,bytes:s.bytes}))));
+    outputStarted=true;
+    observation?.emit("output","start",bytes.length);
     boundCatalogue(tw, bytes);
     if (!tw.validate("catalogue", bytes).ok) throw new Error("Engine returned an invalid candidate catalogue.");
     return bytes;
-  } finally { tw.clearOutput(); }
+  } finally { if(outputStarted)observation?.emit("output","end"); tw.clearOutput(); }
 }
 export function effectiveSourceLimit(tw: TraceweaveWasmInstance, config: Uint8Array) {
   if (!tw.validate("extraction-config", config).ok) throw new Error("Invalid or unsupported extraction configuration; source files were not read.");
   return Math.min(SOURCE_LIMIT, JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(config)).maxInputBytes);
+}
+
+/** Q4: needs validated config; runs before ANY source content is read. */
+export function admitConfiguredSources(tw: TraceweaveWasmInstance, config: Uint8Array, sources: SourceMetadata[]) {
+  if (config.length > CONFIG_LIMIT) throw new Error("Extraction configuration exceeds the byte limit.");
+  const cap = effectiveSourceLimit(tw, config);
+  const cfg = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(config));
+  const profile = Object.values(COMPARE_PROFILES).find(p => p.wasmProfile === cfg.profile && p.profileVersion === cfg.profileVersion && p.contract === cfg.contract);
+  if (!profile) throw new Error("This source-file path supports only the five existing frozen Shelf profiles.");
+  for (const s of sources) {
+    if (!s.name.endsWith(EXTENSIONS[profile.id])) throw new Error(`${s.name}: wrong extension for selected configuration; sources were not read.`);
+    if (s.size > cap) throw new Error(`Candidate source exceeds the selected config's ${cap} byte cap; sources were not read.`);
+  }
+  return cap;
 }

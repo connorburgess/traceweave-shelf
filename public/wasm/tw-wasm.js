@@ -39,7 +39,7 @@ function toBase64(value) {
   return btoa(bin);
 }
 
-function encodeFramedItems(items) {
+function encodeFramedItems(items, observe = null) {
   const encoded = items.map((item) => {
     const idBytes = toBytes(item.id);
     const isOversized = item.bytes === null || item.bytes === undefined;
@@ -52,6 +52,7 @@ function encodeFramedItems(items) {
     total += 4 + idBytes.length + 4 + (dataBytes ? dataBytes.length : 0);
   }
 
+  observe?.("framing", "start", total);
   const out = new Uint8Array(total);
   const view = new DataView(out.buffer);
   let off = 0;
@@ -72,6 +73,7 @@ function encodeFramedItems(items) {
       off += dataBytes.length;
     }
   }
+  observe?.("framing", "end", total);
   return out;
 }
 
@@ -147,7 +149,17 @@ function normalizeRegRequest(req) {
   return encoder.encode(JSON.stringify(body));
 }
 
-export async function loadTraceweave(wasmSource) {
+export async function loadTraceweave(wasmSource, { observer = null } = {}) {
+  let observing = false, observationFailed = false, observationCount = 0;
+  function observe(stage, edge, bytes) {
+    if (!observer || observationFailed) return;
+    if (observing || observationCount >= 256) { observationFailed = true; return; }
+    observing = true; observationCount++;
+    try { observer({stage, edge, bytes}); }
+    catch { observationFailed = true; }
+    finally { observing = false; }
+  }
+  const report = observer ? observe : null;
   let mod;
   if (wasmSource instanceof WebAssembly.Module) {
     mod = wasmSource;
@@ -178,7 +190,9 @@ export async function loadTraceweave(wasmSource) {
   const mem = ex.memory;
 
   function withBuffers(buffers, fn) {
+    if (observing) throw new Error("Observation callbacks cannot call the engine.");
     const allocs = [];
+    report?.("linear-memory", "sample", mem.buffer.byteLength);
     try {
       for (const b of buffers) {
         if (b === null) {
@@ -186,21 +200,28 @@ export async function loadTraceweave(wasmSource) {
           continue;
         }
         const bytes = toBytes(b);
+        report?.("allocation", "start", bytes.length);
         const ptr = bytes.length === 0 ? 0 : ex.tw_alloc(bytes.length);
+        report?.("allocation", "end", bytes.length);
         if (bytes.length > 0) {
+          report?.("copy", "start", bytes.length);
           new Uint8Array(mem.buffer, ptr, bytes.length).set(bytes);
+          report?.("copy", "end", bytes.length);
         }
         allocs.push([ptr, bytes.length]);
       }
       const status = fn(allocs);
       const outPtr = ex.tw_last_ptr();
       const outLen = ex.tw_last_len();
+      report?.("copy", "start", outLen);
       const out = outLen === 0 ? new Uint8Array(0) : new Uint8Array(mem.buffer, outPtr, outLen).slice();
+      report?.("copy", "end", outLen);
       if (status !== 0) {
         throw new TraceweaveError(status, decoder.decode(out));
       }
       return out;
     } finally {
+      report?.("linear-memory", "sample", mem.buffer.byteLength);
       for (let i = allocs.length - 1; i >= 0; i--) {
         const [ptr, len] = allocs[i];
         if (len > 0 && ptr !== 0) {
@@ -232,14 +253,14 @@ export async function loadTraceweave(wasmSource) {
     },
 
     buildCatalogueFromSources(config, items) {
-      const framed = encodeFramedItems(items);
+      const framed = encodeFramedItems(items, report);
       return withBuffers([config, framed], ([[cfgPtr, cfgLen], [itPtr, itLen]]) =>
         ex.tw_build_catalogue_from_sources(cfgPtr, cfgLen, itPtr, itLen),
       );
     },
 
     buildCatalogueFromRecords(config, items, { allowTestOnly = false } = {}) {
-      const framed = encodeFramedItems(items);
+      const framed = encodeFramedItems(items, report);
       return withBuffers([config, framed], ([[cfgPtr, cfgLen], [itPtr, itLen]]) =>
         ex.tw_build_catalogue_from_records(cfgPtr, cfgLen, itPtr, itLen, allowTestOnly ? 1 : 0),
       );
@@ -301,7 +322,10 @@ export async function loadTraceweave(wasmSource) {
       return decoder.decode(out);
     },
 
+    get observationCoverage() { return !observer ? "disabled" : observationFailed ? "incomplete" : "partial"; },
+
     clearOutput() {
+      if (observing) throw new Error("Observation callbacks cannot call the engine.");
       ex.tw_last_clear();
     },
   };

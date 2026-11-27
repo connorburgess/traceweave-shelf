@@ -1,0 +1,40 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import type { CoreJobLease } from "./core-job";
+/** UI adapter; mocked/controller tests are not event-to-presentation measurements. */
+export function useCoreJob(lease: CoreJobLease, initial: string) {
+  const [busy,setBusy]=useState(false), [status,setStatus]=useState(initial), [heartbeat,setHeartbeat]=useState("");
+  const handle=useRef<ReturnType<CoreJobLease["start"]>|null>(null);
+  const mounted=useRef(true);
+  const phaseTimer=useRef<ReturnType<typeof setTimeout>|null>(null), pendingPhase=useRef("");
+  function clearPhase(){if(phaseTimer.current!==null)clearTimeout(phaseTimer.current);phaseTimer.current=null;pendingPhase.current="";}
+
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;clearPhase();handle.current?.cancel();handle.current=null;};},[]);
+  useEffect(()=>{
+    if(!busy)return;
+    let seconds=0;
+    const timer=setInterval(()=>{if(!mounted.current || !handle.current?.isCurrent())return;seconds++;setHeartbeat(`Job active for ${seconds} seconds. Waiting or working; this is not engine progress.`);},1000);
+    return()=>clearInterval(timer);
+  },[busy]);
+  function invalidate(){clearPhase();handle.current?.cancel();handle.current=null;setBusy(false);setHeartbeat("");}
+  function run<T>(factory:()=>Worker, input:Record<string,unknown>, result:(value:T)=>void, error:(message:string)=>void) {
+    if(handle.current || lease.busy) {error("Another core job is active. Cancel it before starting a new one.");return;}
+    setBusy(true);setHeartbeat("");
+    // A terminal callback may run synchronously if construction/postMessage throws.
+    let terminal=false;
+    const finish=()=>{clearPhase();terminal=true;handle.current=null;if(mounted.current){setBusy(false);setHeartbeat("");}};
+    const job=lease.start<T>(factory,input,{
+      phase:phase=>{
+        pendingPhase.current=phase;
+        if(phaseTimer.current===null)phaseTimer.current=setTimeout(()=>{
+          phaseTimer.current=null;
+          if(mounted.current && handle.current?.isCurrent())setStatus(old=>old===pendingPhase.current?old:pendingPhase.current);
+        },250);
+      },
+      result:value=>{finish();if(mounted.current)result(value);},
+      error:message=>{finish();if(mounted.current)error(message);},
+    });
+    if(!terminal)handle.current=job;
+  }
+  return {busy,status,setStatus,heartbeat,invalidate,run};
+}

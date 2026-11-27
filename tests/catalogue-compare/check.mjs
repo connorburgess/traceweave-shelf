@@ -1,7 +1,9 @@
+import { auditNative } from "../web6-core/native-audit.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import cp from 'node:child_process';
+auditNative(cp,"catalogue-compare");
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -16,8 +18,8 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 const load=createRequire(import.meta.url);
 try {
  assert(cli,'Set TRACEWEAVE_CLI to the provisioned stamped CLI');
- for(const name of ['wasm','fingerprint','catalogue-compare']) {
-  const text=ts.transpileModule(fs.readFileSync(path.join(root,`src/lib/${name}.ts`),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText.replaceAll('require("./wasm")','require("./wasm.cjs")').replaceAll('require("./fingerprint")','require("./fingerprint.cjs")');
+ for(const name of ['core-admission', 'core-observation', 'wasm', 'fingerprint', 'catalogue-compare']) {
+  const text=ts.transpileModule(fs.readFileSync(path.join(root,`src/lib/${name}.ts`),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText.replace(/require\("\.\/([^"]+)"\)/g,'require("./$1.cjs")');
   fs.writeFileSync(path.join(tmp,`${name}.cjs`),text);
  }
  const api=load(path.join(tmp,'catalogue-compare.cjs'));
@@ -25,7 +27,9 @@ try {
  fs.copyFileSync(path.join(root,'public/wasm/tw-wasm.js'),path.join(tmp,'loader.mjs'));
  const {loadTraceweave}=await import(pathToFileURL(path.join(tmp,'loader.mjs')));
  const tw=await loadTraceweave(fs.readFileSync(path.join(root,'public/wasm/tw_wasm.wasm')));
- const stamp=JSON.parse(cp.execFileSync(cli,['--version-json'],{env}));
+ const versionPath=path.join(tmp,'version-stdout.json'),versionFd=fs.openSync(versionPath,'w');
+ try{cp.execFileSync(cli,['--version-json'],{env,stdio:['ignore',versionFd,'pipe']});}finally{fs.closeSync(versionFd);}
+ const stamp=JSON.parse(fs.readFileSync(versionPath));
  fs.writeFileSync(path.join(tmp,'cli-version.json'),JSON.stringify(stamp));
  const expected=JSON.parse(fs.readFileSync(path.join(root,'tests/catalogue-compare/expected.json'),'utf8'));
  assert.deepEqual(stamp,expected.cliStamp);

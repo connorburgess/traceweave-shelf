@@ -1,9 +1,11 @@
+import { auditNative } from "../web6-core/native-audit.mjs";
 /* Bounded correctness checks, not WEB.6 baseline/conformance. */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
+auditNative(cp,"fingerprint");
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
@@ -17,8 +19,8 @@ const cliEnv = {...process.env, TRACEWEAVE_PRIVATE_DIR: privateDir};
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 (async () => {
   try {
-    for (const name of ['wasm', 'fingerprint']) {
-      const code = ts.transpileModule(fs.readFileSync(path.join(root, `src/lib/${name}.ts`), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText.replace('require("./wasm")', 'require("./wasm.cjs")');
+    for (const name of ['core-admission', 'core-observation', 'wasm', 'fingerprint']) {
+      const code = ts.transpileModule(fs.readFileSync(path.join(root, `src/lib/${name}.ts`), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/require\("\.\/([^"]+)"\)/g, 'require("./$1.cjs")');
       fs.writeFileSync(path.join(tmp, `${name}.cjs`), code);
     }
     const api = load(path.join(tmp, 'fingerprint.cjs'));
@@ -29,7 +31,9 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
     const tw = await loadTraceweave(fs.readFileSync(wasmPath));
     const cli = process.env.TRACEWEAVE_CLI;
     assert(cli, 'Set TRACEWEAVE_CLI to the already provisioned stamped CLI');
-    const stamp = JSON.parse(cp.execFileSync(cli, ['--version-json'], {env:cliEnv}));
+    const versionPath=path.join(tmp,'version-stdout.json'), versionFd=fs.openSync(versionPath,'w');
+    try { cp.execFileSync(cli,['--version-json'],{env:cliEnv,stdio:['ignore',versionFd,'pipe']}); } finally { fs.closeSync(versionFd); }
+    const stamp=JSON.parse(fs.readFileSync(versionPath));
     fs.writeFileSync(path.join(tmp,'cli-version.json'),JSON.stringify(stamp));
     assert.equal(stamp.stamp, 'stamped');
     const expected = JSON.parse(fs.readFileSync(path.join(root, 'tests/fingerprint/expected.json'), 'utf8'));
@@ -81,7 +85,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
     const boundary = Array.from({length:8},(_,i)=>meta(`${i}.go`,api.SOURCE_LIMIT));
     const configBytes = new TextEncoder().encode(api.admitSources([meta()],'go-tokens')).length;
     const idBytes = boundary.reduce((n,f)=>n+new TextEncoder().encode(f.name).length,0);
-    boundary[7].size -= configBytes+idBytes;
+    boundary[7].size -= configBytes+idBytes+4+8*boundary.length; // actual source framing
     assert.doesNotThrow(()=>api.admitSources(boundary,'go-tokens'));
     boundary[7].size++;
     assert.throws(()=>api.admitSources(boundary,'go-tokens'));

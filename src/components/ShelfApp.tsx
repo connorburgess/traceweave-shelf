@@ -29,10 +29,14 @@ import { RegisterTab } from "./RegisterTab";
 import { ShelfTab } from "./ShelfTab";
 import { VerifyTab } from "./VerifyTab";
 
+import { CoreJobLease } from "@/lib/core-job";
+
 type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare" | "report-replay" | "testing";
 
 export function ShelfApp() {
-  const [activeTab, setActiveTab] = useState<TabId>("shelf");
+  const [coreLease]=useState(()=>new CoreJobLease());
+  const [activeTab, updateActiveTab] = useState<TabId>("shelf");
+  const setActiveTab=(tab:TabId)=>{if(tab!==activeTab)coreLease.cancelActive();updateActiveTab(tab);};
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -312,10 +316,10 @@ export function ShelfApp() {
             />
           )}
 
-          {activeTab === "fingerprint" && <FingerprintTab />}
+          {activeTab === "fingerprint" && <FingerprintTab lease={coreLease} />}
           {activeTab === "compare" && <CompareTab />}
-          {activeTab === "catalogue-compare" && <CatalogueCompareTab />}
-          {activeTab === "report-replay" && <ReportReplayTab />}
+          {activeTab === "catalogue-compare" && <CatalogueCompareTab lease={coreLease} />}
+          {activeTab === "report-replay" && <ReportReplayTab lease={coreLease} />}
           {activeTab === "testing" && <TestingPageTab />}
         </div>
       </main>

@@ -1,9 +1,12 @@
+import { observeCall } from "./core-observation";
+import type { CoreObservation } from "./core-observation";
 import type { TraceweaveWasmInstance } from "./wasm";
 import type { SourceMetadata } from "./fingerprint";
 import { INPUT_LIMIT, OUTPUT_LIMIT } from "./fingerprint";
 import { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./catalogue-compare";
 export type ReplayKind = "body" | "report";
-export const REPORT_LIMIT = OUTPUT_LIMIT;
+import { REPORT_LIMIT } from "./core-admission";
+export { REPORT_LIMIT } from "./core-admission";
 export interface ReplaySelection {
   kind: ReplayKind;
   loaded: SourceMetadata | null;
@@ -40,22 +43,25 @@ export function validatedReplayDigest(tw: TraceweaveWasmInstance, kind: ReplayKi
   if(!digest) throw new Error("Pinned validator digest response unavailable; replay refused.");
   return digest;
 }
-export function replayReport(tw: TraceweaveWasmInstance, kind: ReplayKind, loaded: Uint8Array, config: Uint8Array, reference: Uint8Array, candidate: Uint8Array, suppression: Uint8Array | null = null): ReplayResult {
+export function replayReport(tw: TraceweaveWasmInstance, kind: ReplayKind, loaded: Uint8Array, config: Uint8Array, reference: Uint8Array, candidate: Uint8Array, suppression: Uint8Array | null = null, observation?: CoreObservation): ReplayResult {
+  let outputStarted=false;
   try {
     const meta=(bytes:Uint8Array|null)=>bytes===null?null:{name:"input",size:bytes.length};
     admitReplay({kind,loaded:meta(loaded),config:meta(config),reference:meta(reference),candidate:meta(candidate),suppression:meta(suppression)});
-    const expectedDigest=validatedReplayDigest(tw,kind,loaded);
+    const expectedDigest=observeCall(observation,"validate",()=>validatedReplayDigest(tw,kind,loaded));
     // Invalid dependencies intentionally go raw to the engine for its canonical
     // rejection. Only validated catalogue fields are inspected for product caps.
     for(const bytes of [reference,candidate,suppression]) if(bytes && tw.validate("catalogue",bytes).ok) {
       const cat=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
       if(cat.artifacts.length>ENTRY_LIMIT) throw new Error("Catalogue exceeds 1,000 entries.");
     }
-    const bytes=tw.compare(config,reference,candidate,{suppression});
+    const bytes=observeCall(observation,"compare",()=>tw.compare(config,reference,candidate,{suppression}));
+    outputStarted=true;
+    observation?.emit("output","start",bytes.length);
     if(bytes.length>OUTPUT_LIMIT) throw new Error("Recomputed report body exceeds output cap (checked after construction).");
     const actualDigest=validatedReplayDigest(tw,"body",bytes);
     const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
     const body=JSON.parse(text); // engine-validated generated canonical body only
     return {kind,expectedDigest,actualDigest,reproduced:expectedDigest===actualDigest,status:body.status,rejection:body.rejection?.code,bytes,preview:text.slice(0,20000),truncated:text.length>20000};
-  } finally {tw.clearOutput();}
+  } finally {if(outputStarted)observation?.emit("output","end");tw.clearOutput();}
 }

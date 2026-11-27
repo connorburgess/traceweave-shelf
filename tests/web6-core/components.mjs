@@ -1,0 +1,39 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+/** Mock React/worker/download adapter test; no browser, keyboard or presentation evidence. */
+export function checkComponents({root,tmp,load,compile,CoreJobLease}) {
+ let assertions=0;
+ for(const [name,selectors,startLabel,downloadLabel]of[
+  ['FingerprintTab',['fingerprint-files'],'Fingerprint files','Download catalogue'],
+  ['CatalogueCompareTab',['catalogue-reference','catalogue-comparisonConfig','catalogue-candidate'],'Compare catalogue inputs','Download canonical report body'],
+  ['ReportReplayTab',['replay-loaded','replay-config','replay-reference','replay-candidate'],'Replay comparison','Download recomputed body'],
+ ]){
+  let slots=[],cursor=0,effects=[],dead=false,downloads=0;const workers=[];
+  const React={useState(initial){const i=cursor++;slots[i]??={value:typeof initial==='function'?initial():initial};return[slots[i].value,v=>{assert(!dead,'state after unmount');slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>v!==old.deps[j]))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
+  const clock={setTimeout:()=>1,clearTimeout(){},setInterval:()=>2,clearInterval(){}};
+  const hook={exports:{},require:()=>React,...clock};vm.runInNewContext(compile('lib/use-core-job.ts'),hook);
+  class FakeWorker{onmessage=null;onerror=null;terminated=0;constructor(){workers.push(this);}postMessage(){}terminate(){this.terminated++;}}
+  class FakeURL extends URL{static createObjectURL(){return 'blob:unit';}static revokeObjectURL(){}}
+  const context={exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob,TextEncoder,document:{createElement:()=>({click(){downloads++;}})},...clock};
+  vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock-component.tsx')),context);
+  const lease=new CoreJobLease();let tree;
+  const render=()=>{cursor=0;tree=context.exports[name]({lease});const pending=effects;effects=[];pending.forEach(fn=>fn());};
+  function flatten(n){return Array.isArray(n)?n.flatMap(flatten):n&&typeof n==='object'?[n,...flatten(n.props?.children)]:[];}
+  function text(n){return Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):n??'';}
+  const find=predicate=>flatten(tree).find(predicate),button=label=>find(n=>n.tag==='button'&&text(n)===label);
+  const select=id=>find(n=>n.props?.id===id).props.onChange({target:{files:[{name:id==='fingerprint-files'?'x.go':'x.json',size:1}],value:'x'}});
+  const value={bytes:new Uint8Array([1]),config:'{}',catalogueSha256:'x',configSha256:'x',outcomes:[],status:'compared',bodySha256:'x',pairCount:0,preview:'{}',truncated:false,kind:'body',expectedDigest:'x',actualDigest:'x',reproduced:true};
+  render();for(const id of selectors){select(id);render();}
+  button(startLabel).props.onClick();render();assert(lease.busy);assert.equal(workers.length,1);assert.equal(button(startLabel).props.disabled,true);assertions++;
+  workers[0].onmessage({data:{result:value}});render();const staleDownload=button(downloadLabel).props.onClick;staleDownload();assert.equal(downloads,1);assertions++;
+  select(selectors[0]);staleDownload();assert.equal(downloads,1);render();assert(!button(downloadLabel));assertions++;
+  button(startLabel).props.onClick();render();const late=workers[1].onmessage,lateError=workers[1].onerror;
+  find(n=>n.tag==='button'&&text(n).startsWith('Cancel')).props.onClick();late({data:{result:value}});lateError({});render();assert(!lease.busy);assert(!button(downloadLabel));assertions++;
+  button(startLabel).props.onClick();render();const afterUnmount=workers[2].onmessage;for(const slot of slots)slot?.cleanup?.();dead=true;afterUnmount({data:{result:value}});assert(!lease.busy);assertions++;
+ }
+ // Production defaults are null; display heartbeat is outside the polite speech region.
+ for(const file of ['FingerprintTab','CatalogueCompareTab','ReportReplayTab'])assert(fs.readFileSync(path.join(root,'src/components/'+file+'.tsx'),'utf8').includes('aria-live="off"'));
+ return assertions;
+}

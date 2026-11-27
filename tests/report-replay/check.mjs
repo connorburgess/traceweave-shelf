@@ -1,7 +1,9 @@
+import { auditNative } from "../web6-core/native-audit.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import cp from 'node:child_process';
+auditNative(cp,"report-replay");
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -15,15 +17,17 @@ const cli=process.env.TRACEWEAVE_CLI, load=createRequire(import.meta.url),sha=b=
 let serial=0;const rows=[];
 try{
  assert(cli,'Set TRACEWEAVE_CLI to provisioned stamped CLI');
- for(const name of ['wasm','fingerprint','catalogue-compare','report-replay']){
-  const text=ts.transpileModule(fs.readFileSync(path.join(root,`src/lib/${name}.ts`),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText.replace(/require\("\.\/(wasm|fingerprint|catalogue-compare)"\)/g,'require("./$1.cjs")');
+ for(const name of ['core-admission', 'core-observation', 'wasm', 'fingerprint', 'catalogue-compare', 'report-replay']){
+  const text=ts.transpileModule(fs.readFileSync(path.join(root,`src/lib/${name}.ts`),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText.replace(/require\("\.\/([^"]+)"\)/g,'require("./$1.cjs")');
   fs.writeFileSync(path.join(tmp,`${name}.cjs`),text);
  }
  const api=load(path.join(tmp,'report-replay.cjs')),configs=load(path.join(tmp,'wasm.cjs'));
  fs.copyFileSync(path.join(root,'public/wasm/tw-wasm.js'),path.join(tmp,'loader.mjs'));
  const {loadTraceweave}=await import(pathToFileURL(path.join(tmp,'loader.mjs')));
  const tw=await loadTraceweave(fs.readFileSync(path.join(root,'public/wasm/tw_wasm.wasm')));
- const stamp=JSON.parse(cp.execFileSync(cli,['--version-json'],{env}));fs.writeFileSync(path.join(tmp,'version.json'),JSON.stringify(stamp));
+ const versionPath=path.join(tmp,'version-stdout.json'),versionFd=fs.openSync(versionPath,'w');
+ try{cp.execFileSync(cli,['--version-json'],{env,stdio:['ignore',versionFd,'pipe']});}finally{fs.closeSync(versionFd);}
+ const stamp=JSON.parse(fs.readFileSync(versionPath));fs.writeFileSync(path.join(tmp,'version.json'),JSON.stringify(stamp));
  const pins=JSON.parse(fs.readFileSync(path.join(root,'tests/catalogue-compare/expected.json')));
  assert.deepEqual(stamp,pins.cliStamp);assert.equal(sha(fs.readFileSync(path.join(root,'public/wasm/tw_wasm.wasm'))),pins.wasmSha256);
  const put=(name,b)=>{const f=path.join(tmp,`${serial++}-${name}`);fs.writeFileSync(f,b);return f;};
@@ -77,7 +81,7 @@ try{
  const realValidate=tw.validate.bind(tw);tw.validate=()=>({ok:true,status:0,message:'unexpected output'});assert.throws(()=>api.validatedReplayDigest(tw,'report',go.report),/digest response unavailable/);tw.validate=realValidate;
  const f=size=>({name:'input',size}),valid={kind:'body',loaded:f(1),config:f(1),reference:f(1),candidate:f(1),suppression:null};
  for(const key of ['loaded','config','reference','candidate'])assert.throws(()=>api.admitReplay({...valid,[key]:null}));
- assert.throws(()=>api.admitReplay({...valid,loaded:f(api.REPORT_LIMIT+1)}));assert.throws(()=>api.admitReplay({...valid,loaded:f(api.REPORT_LIMIT)}));assert.throws(()=>api.admitReplay({...valid,suppression:f(4194305)}));
+ assert.throws(()=>api.admitReplay({...valid,loaded:f(api.REPORT_LIMIT+1)}));assert.doesNotThrow(()=>api.admitReplay({...valid,loaded:f(api.REPORT_LIMIT)})); //4MiB loaded plus small dependencies fits8MiBassert.throws(()=>api.admitReplay({...valid,suppression:f(4194305)}));
  const evidence={scope:'ordinary synthetic correctness, not baseline/conformance',cliStamp:stamp,cliBinarySha256:sha(fs.readFileSync(cli)),wasmSha256:pins.wasmSha256,cases:rows,invalidLoadedInputs:invalid};
  if(process.env.UPDATE_REPLAY_EXPECTED==='1')fs.writeFileSync(path.join(root,'tests/report-replay/expected.json'),JSON.stringify(evidence,null,2)+'\n');
  else {const expected=JSON.parse(fs.readFileSync(path.join(root,'tests/report-replay/expected.json')));assert.deepEqual(rows,expected.cases);assert.deepEqual(invalid,expected.invalidLoadedInputs);}

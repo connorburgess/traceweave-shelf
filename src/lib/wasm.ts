@@ -1,6 +1,11 @@
+import type { LoaderObservation } from "./core-observation";
 import type { CompareBodyJson, CompareProfileId, CompareProfileSpec, VerificationResultJson } from "./types";
 
+export interface TraceweaveLoader {
+  loadTraceweave(source: string | Uint8Array, options?: {observer?: ((event: LoaderObservation) => void) | null}): Promise<TraceweaveWasmInstance>;
+}
 export interface TraceweaveWasmInstance {
+  readonly observationCoverage?: "disabled" | "partial" | "incomplete";
   imports: WebAssembly.ModuleImportDescriptor[];
   exports: string[];
   extract(
