@@ -19,6 +19,7 @@ import {
 } from "@/lib/storage";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { FingerprintTab } from "./FingerprintTab";
+import { ReportReplayTab } from "./ReportReplayTab";
 import { CatalogueCompareTab } from "./CatalogueCompareTab";
 import { CompareTab } from "./CompareTab";
 import { ArrowUpRightIcon, KeyIcon, ThemeIcon } from "./Icons";
@@ -27,7 +28,7 @@ import { RegisterTab } from "./RegisterTab";
 import { ShelfTab } from "./ShelfTab";
 import { VerifyTab } from "./VerifyTab";
 
-type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare";
+type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare" | "report-replay";
 
 export function ShelfApp() {
   const [activeTab, setActiveTab] = useState<TabId>("shelf");
@@ -195,6 +196,7 @@ export function ShelfApp() {
                 { id: "fingerprint", label: "Fingerprint" },
                 { id: "compare", label: "Compare" },
                 { id: "catalogue-compare", label: "Catalogue comparison" },
+                { id: "report-replay", label: "Replay report" },
               ] as Array<{ id: TabId; label: string; count?: number }>
             ).map((tab) => (
               <button
@@ -311,6 +313,7 @@ export function ShelfApp() {
           {activeTab === "fingerprint" && <FingerprintTab />}
           {activeTab === "compare" && <CompareTab />}
           {activeTab === "catalogue-compare" && <CatalogueCompareTab />}
+          {activeTab === "report-replay" && <ReportReplayTab />}
         </div>
       </main>
 
