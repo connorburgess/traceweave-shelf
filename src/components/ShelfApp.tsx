@@ -19,6 +19,7 @@ import {
 } from "@/lib/storage";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { FingerprintTab } from "./FingerprintTab";
+import { CatalogueCompareTab } from "./CatalogueCompareTab";
 import { CompareTab } from "./CompareTab";
 import { ArrowUpRightIcon, KeyIcon, ThemeIcon } from "./Icons";
 import { KeysBackupDrawer } from "./KeysBackupDrawer";
@@ -26,7 +27,7 @@ import { RegisterTab } from "./RegisterTab";
 import { ShelfTab } from "./ShelfTab";
 import { VerifyTab } from "./VerifyTab";
 
-type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint";
+type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare";
 
 export function ShelfApp() {
   const [activeTab, setActiveTab] = useState<TabId>("shelf");
@@ -193,6 +194,7 @@ export function ShelfApp() {
                 { id: "verify", label: "Verify registration" },
                 { id: "fingerprint", label: "Fingerprint" },
                 { id: "compare", label: "Compare" },
+                { id: "catalogue-compare", label: "Catalogue comparison" },
               ] as Array<{ id: TabId; label: string; count?: number }>
             ).map((tab) => (
               <button
@@ -308,6 +310,7 @@ export function ShelfApp() {
 
           {activeTab === "fingerprint" && <FingerprintTab />}
           {activeTab === "compare" && <CompareTab />}
+          {activeTab === "catalogue-compare" && <CatalogueCompareTab />}
         </div>
       </main>
 
