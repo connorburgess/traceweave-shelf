@@ -96,7 +96,9 @@ export function FingerprintTab() {
         onChange={e => { setProfile(e.target.value as CompareProfileId); setFiles([]); setResult(null); setError(""); if (input.current) input.current.value = ""; setStatus("Profile changed. Select matching source files."); }}>
         {Object.values(COMPARE_PROFILES).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
       </select>
-      <p id="fingerprint-limits">Select {EXTENSIONS[profile]} files with unique plain filenames, used as catalogue IDs.
+      <p id="fingerprint-limits">Select {EXTENSIONS[profile]} files with unique filenames, used unchanged as catalogue IDs.
+        Names must be 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens,
+        beginning with a letter or digit. Rename incompatible files before selecting them.
         Maximum {SOURCE_LIMIT.toLocaleString("en-US")} bytes per source, {FILE_LIMIT} files,
         and {INPUT_LIMIT.toLocaleString("en-US")} combined source, UTF-8 filename and configuration bytes.
         Downloads are limited to {OUTPUT_LIMIT.toLocaleString("en-US")} bytes. These are implementation limits, not frozen WEB.6 budgets.</p>

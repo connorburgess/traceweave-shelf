@@ -30,12 +30,12 @@ export function admitSources(files: readonly SourceMetadata[], profile: CompareP
   let total = new TextEncoder().encode(config).length;
   for (const file of files) {
     const idBytes = new TextEncoder().encode(file.name).length;
-    if (!file.name || /[\\/\u0000-\u001f\u007f=]/u.test(file.name) || file.name.includes("..") || idBytes > 255) {
-      throw new Error("Use plain filenames of at most 255 UTF-8 bytes, without paths, '..', '=' or control characters.");
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(file.name)) {
+      throw new Error("Rename the file before selecting it: catalogue IDs must be 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Filenames are used unchanged.");
     }
     if (names.has(file.name)) throw new Error(`Duplicate filename: ${file.name}. Rename one file before selecting it.`);
     names.add(file.name);
-    if (!file.name.toLowerCase().endsWith(EXTENSIONS[profile])) {
+    if (!file.name.endsWith(EXTENSIONS[profile])) {
       throw new Error(`${file.name}: select ${EXTENSIONS[profile]} files for this profile. No automatic profile switching is performed.`);
     }
     if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > SOURCE_LIMIT) {
