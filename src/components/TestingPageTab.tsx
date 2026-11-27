@@ -14,17 +14,21 @@ export function TestingPageTab(){
   const [status,setStatus]=useState("Loading reviewed sample…"),[loading,setLoading]=useState(true);
   const [paused,setPaused]=useState(false),[mode,setMode]=useState("normalized"),[retry,setRetry]=useState(0);
   const job=useRef<Worker|null>(null),epoch=useRef(0),alive=useRef(true);
+  const recipeRequested=useRef(true);
+  const recipeLoad=useRef<{generation:number;controller:AbortController|null}>({generation:0,controller:null});
   const recipe=recipes.cases.find(c=>c.id===id)!;
-  function invalidate(){epoch.current++;job.current?.terminate();job.current=null;setResult(null);setError("");}
+  function invalidate(){recipeRequested.current=false;recipeLoad.current.generation++;recipeLoad.current.controller?.abort();recipeLoad.current.controller=null;epoch.current++;job.current?.terminate();job.current=null;setResult(null);setError("");}
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   useEffect(()=>{
-    const controller=new AbortController();let active=true;
+    if(!recipeRequested.current)return;
+    const operation=recipeLoad.current,controller=new AbortController(),generation=++operation.generation;operation.controller=controller;let active=true;
+    const current=()=>recipeRequested.current&&active&&alive.current&&!controller.signal.aborted&&operation.generation===generation;
     const read=async(path:string)=>{const r=await fetch(`/testing-fixtures/${path}`,{signal:controller.signal});if(!r.ok)throw new Error("Reviewed fixture assets unavailable. Retry loading the recipe.");const b=new Uint8Array(await r.arrayBuffer());if(b.length>TEST_SOURCE_LIMIT)throw new Error("Fixture asset exceeds testing cap.");return b;};
     Promise.all([read(recipe.sample),read(recipe.transformed),read("config/config-go.json"),read("config/comparison-config.json")]).then(([a,b,extraction,comparison])=>{
-      if(!active)return;
+      if(!current())return;
       const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});setSample(decoder.decode(a));setCopy(decoder.decode(b));setConfigs({extraction,comparison});setPaused(false);setLoading(false);
-    }).catch(err=>{if(controller.signal.aborted||!active)return;setError(err instanceof Error?err.message:"Fixture loading failed.");setLoading(false);setStatus("Recipe unavailable.");});
-    return()=>{active=false;controller.abort();};
+    }).catch(err=>{if(!current())return;setError(err instanceof Error?err.message:"Fixture loading failed.");setLoading(false);setStatus("Recipe unavailable.");});
+    return()=>{active=false;controller.abort();if(operation.generation===generation){operation.generation++;operation.controller=null;}};
   },[recipe,retry]);
   useEffect(()=>{
     if(!configs||paused||loading)return;
@@ -47,8 +51,8 @@ export function TestingPageTab(){
     },350);
     return()=>{active=false;clearTimeout(timer);owned?.terminate();if(job.current===owned)job.current=null;};
   },[sample,copy,configs,paused,loading,retry]);
-  function choose(next:string){invalidate();setLoading(true);setConfigs(null);setStatus("Loading reviewed fixture bytes…");setPaused(true);setId(next);if(next===id)setRetry(x=>x+1);}
-  function edit(side:"sample"|"copy",value:string){invalidate();setStatus("Edits pending; comparison updates after a short pause…");setPaused(false);if(side==="sample")setSample(value);else setCopy(value);}
+  function choose(next:string){invalidate();recipeRequested.current=true;setLoading(true);setStatus("Loading reviewed fixture bytes…");setPaused(true);setId(next);if(next===id)setRetry(x=>x+1);}
+  function edit(side:"sample"|"copy",value:string){invalidate();setStatus(configs?"Edits pending; comparison updates after a short pause…":"Configuration not loaded. Use Retry / reset recipe before computing.");setPaused(false);if(side==="sample")setSample(value);else setCopy(value);}
   async function file(side:"sample"|"copy",files:File[]){
     invalidate();setPaused(true);const ticket=epoch.current;
     try{
@@ -58,7 +62,7 @@ export function TestingPageTab(){
       if(!alive.current||epoch.current!==ticket)return;setPaused(false);if(side==="sample")setSample(text);else setCopy(text);
     }catch(err){if(!alive.current||epoch.current!==ticket)return;setError(err instanceof Error?err.message:"Cannot read UTF-8 file.");setStatus("File refused; no current result.");}
   }
-  function cancel(){invalidate();setPaused(true);setStatus("Cancelled. Edit or retry to compute a new result.");}
+  function cancel(){invalidate();setPaused(true);setLoading(false);setStatus(configs?"Cancelled. Existing editor bytes retained; edit or retry to compute a new result.":"Cancelled. Use Retry / reset recipe to load inputs and configuration.");}
   function download(){if(!result)return;const url=URL.createObjectURL(new Blob([result.bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="testing.body.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   const pair=result?.body.pairs?.[0],live=pair?.modes?.[mode];
   const fixed=!!result&&result.sampleDigest===recipe.sampleSha256&&result.transformedDigest===recipe.transformedSha256;
