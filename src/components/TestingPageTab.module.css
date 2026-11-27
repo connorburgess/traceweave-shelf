@@ -1,0 +1,27 @@
+.testing { min-width: 0; }
+.testing p { max-width: 75ch; }
+.ledger { overflow-x: auto; margin: 1.5rem 0 2rem; }
+.ledger table { width: 100%; border-collapse: collapse; text-align: left; }
+.ledger caption { text-align: left; margin-bottom: .75rem; color: var(--tw-text); font-weight: 600; }
+.ledger th, .ledger td { padding: .65rem .8rem; border-bottom: 1px solid var(--tw-border); vertical-align: top; }
+.ledger th { color: var(--tw-text-muted); font-size: .85rem; }
+.ledger tr[aria-current="true"] { background: var(--tw-accent-subtle); }
+.editors { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 1.5rem; margin: 1rem 0; }
+.editor { min-width: 0; }
+.source { width: 100%; min-height: 19rem; resize: vertical; tab-size: 2; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 1.25rem 0; }
+.controls h2, .controls p { flex-basis: 100%; margin: 0; }
+.regions { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; padding: 1rem; background: var(--tw-surface); border: 1px solid var(--tw-border); font-family: var(--tw-font-mono); font-size: .85rem; }
+.regions mark { background: var(--tw-caution-bg); color: var(--tw-caution); text-decoration: underline; text-underline-offset: .2em; }
+.result { padding: 1.5rem 0; border-top: 1px solid var(--tw-border-strong); }
+.digest { overflow-wrap: anywhere; font-family: var(--tw-font-mono); font-size: .8rem; }
+@media(max-width: 760px) { .editors { grid-template-columns: minmax(0,1fr); } .source { min-height: 14rem; } .ledger th, .ledger td { padding: .5rem; } }
+@media(max-width: 760px) {
+  .ledger table, .ledger tbody { display: block; }
+  .ledger thead { display: none; }
+  .ledger tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); padding: .5rem 0; border-bottom: 1px solid var(--tw-border); }
+  .ledger td { min-width: 0; overflow-wrap: anywhere; border: 0; }
+  .ledger td:first-child { grid-column: 1 / -1; }
+  .ledger td:nth-child(2)::before { content: "Native exact"; display: block; color: var(--tw-text-muted); font-weight: 600; }
+  .ledger td:nth-child(3)::before { content: "Native normalized"; display: block; color: var(--tw-text-muted); font-weight: 600; }
+}
