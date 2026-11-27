@@ -10,7 +10,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   const [result,setResultState] = useState<CatalogueComparisonResult|null>(null);
   const currentResult=useRef<CatalogueComparisonResult|null>(null);
   function setResult(value:CatalogueComparisonResult|null){currentResult.current=value;setResultState(value);}
-  const {busy,status,setStatus,heartbeat,invalidate:stop,run}=useCoreJob(lease,"Select comparison configuration and inputs.");
+  const {busy,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select comparison configuration and inputs.");
   const [error,setError] = useState("");
   function invalidate() {stop();setResult(null);setError("");setStatus("Inputs changed. Run a new comparison.");}
   function selectDocument(key:"reference"|"candidate"|"comparisonConfig"|"extractionConfig", file:File|null) {
@@ -29,7 +29,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
     }catch(err){setError(err instanceof Error?err.message:"Comparison refused.");setStatus("Comparison refused.");}
   }
   function cancel(){stop();setResult(null);setStatus("Cancelled. No report body is available from this job.");}
-  function download(value:CatalogueComparisonResult,bytes:Uint8Array,name:string){if(currentResult.current!==value)return;const url=URL.createObjectURL(new Blob([bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  function download(value:CatalogueComparisonResult,bytes:Uint8Array,name:string){if(!canDownload() || currentResult.current!==value)return;const url=URL.createObjectURL(new Blob([bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   function field(key:"reference"|"candidate"|"comparisonConfig"|"extractionConfig",label:string){return <div>
     <label className="field-label" htmlFor={`catalogue-${key}`}>{label}</label>
     <input key={`${selection.mode}-${key}`} id={`catalogue-${key}`} type="file" accept=".json,application/json" disabled={busy} onChange={e=>selectDocument(key,e.target.files?.[0]??null)} />

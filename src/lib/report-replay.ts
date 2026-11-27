@@ -5,7 +5,7 @@ import type { SourceMetadata } from "./fingerprint";
 import { INPUT_LIMIT, OUTPUT_LIMIT } from "./fingerprint";
 import { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./catalogue-compare";
 export type ReplayKind = "body" | "report";
-import { REPORT_LIMIT } from "./core-admission";
+import { REPORT_LIMIT, requireDocument } from "./core-admission";
 export { REPORT_LIMIT } from "./core-admission";
 export interface ReplaySelection {
   kind: ReplayKind;
@@ -24,6 +24,10 @@ export interface ReplayResult {
 }
 export function admitReplay(s: ReplaySelection) {
   if(s.kind!=="body" && s.kind!=="report") throw new Error("Select an explicit body or report format.");
+  requireDocument(s.loaded,"existing report/body");
+  requireDocument(s.config,"comparison configuration");
+  requireDocument(s.reference,"reference catalogue");
+  requireDocument(s.candidate,"candidate catalogue");
   checkDocument(s.loaded,REPORT_LIMIT,"existing report/body");
   checkDocument(s.config,CONFIG_LIMIT,"comparison configuration");
   checkDocument(s.reference,CATALOGUE_LIMIT,"reference catalogue");
@@ -31,9 +35,10 @@ export function admitReplay(s: ReplaySelection) {
   if(s.suppression) checkDocument(s.suppression,CATALOGUE_LIMIT,"suppression catalogue");
   if(s.config.size+s.reference.size+s.candidate.size+(s.suppression?.size??0)+s.loaded.size>INPUT_LIMIT) throw new Error("Combined replay input exceeds 8,388,608 bytes (including loaded report/body).");
 }
-export function validatedReplayDigest(tw: TraceweaveWasmInstance, kind: ReplayKind, loaded: Uint8Array) {
+// Admission and export are separate dimensions; both require the pinned validator.
+export function validatedReplayDigest(tw: TraceweaveWasmInstance, kind: ReplayKind, loaded: Uint8Array, dimension: "loaded" | "generated" = "loaded") {
   if(kind!=="body" && kind!=="report") throw new Error("Unsupported report/body format.");
-  if(loaded.length>REPORT_LIMIT) throw new Error("Existing report/body exceeds byte limit.");
+  if(loaded.length>(dimension === "loaded" ? REPORT_LIMIT : OUTPUT_LIMIT)) throw new Error(dimension === "loaded" ? "Existing report/body exceeds byte limit." : "Recomputed report body exceeds output cap (checked after construction).");
   const verdict=tw.validate(kind,loaded);
   if(!verdict.ok) throw new Error(`Invalid ${kind}: ${verdict.message}`);
   // This is the exact pinned engine's successful validator output, NOT a hash of
@@ -59,7 +64,7 @@ export function replayReport(tw: TraceweaveWasmInstance, kind: ReplayKind, loade
     outputStarted=true;
     observation?.emit("output","start",bytes.length);
     if(bytes.length>OUTPUT_LIMIT) throw new Error("Recomputed report body exceeds output cap (checked after construction).");
-    const actualDigest=validatedReplayDigest(tw,"body",bytes);
+    const actualDigest=validatedReplayDigest(tw,"body",bytes,"generated");
     const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
     const body=JSON.parse(text); // engine-validated generated canonical body only
     return {kind,expectedDigest,actualDigest,reproduced:expectedDigest===actualDigest,status:body.status,rejection:body.rejection?.code,bytes,preview:text.slice(0,20000),truncated:text.length>20000};

@@ -3,13 +3,14 @@ import path from 'node:path';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 /** Mock React/worker/download adapter test; no browser, keyboard or presentation evidence. */
-export function checkComponents({root,tmp,load,compile,CoreJobLease}) {
+export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=null,only=null}) {
  let assertions=0;
  for(const [name,selectors,startLabel,downloadLabel]of[
   ['FingerprintTab',['fingerprint-files'],'Fingerprint files','Download catalogue'],
   ['CatalogueCompareTab',['catalogue-reference','catalogue-comparisonConfig','catalogue-candidate'],'Compare catalogue inputs','Download canonical report body'],
   ['ReportReplayTab',['replay-loaded','replay-config','replay-reference','replay-candidate'],'Replay comparison','Download recomputed body'],
  ]){
+  if(only && name!==only)continue;
   let slots=[],cursor=0,effects=[],dead=false,downloads=0;const workers=[];
   const React={useState(initial){const i=cursor++;slots[i]??={value:typeof initial==='function'?initial():initial};return[slots[i].value,v=>{assert(!dead,'state after unmount');slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>v!==old.deps[j]))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
   const clock={setTimeout:()=>1,clearTimeout(){},setInterval:()=>2,clearInterval(){}};
@@ -28,6 +29,13 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease}) {
   render();for(const id of selectors){select(id);render();}
   button(startLabel).props.onClick();render();assert(lease.busy);assert.equal(workers.length,1);assert.equal(button(startLabel).props.disabled,true);assertions++;
   workers[0].onmessage({data:{result:value}});render();const staleDownload=button(downloadLabel).props.onClick;staleDownload();assert.equal(downloads,1);assertions++;
+  if(lifetime){
+   staleDownload();assert.equal(downloads,2,'current completed download remains usable');assertions++;
+   if(lifetime==='navigation')lease.cancelActive();
+   else {for(const slot of slots)slot?.cleanup?.();dead=true;}
+   staleDownload();assert.equal(downloads,2,name+': completed callback revoked after '+lifetime);assertions++;
+   continue;
+  }
   select(selectors[0]);staleDownload();assert.equal(downloads,1);render();assert(!button(downloadLabel));assertions++;
   button(startLabel).props.onClick();render();const late=workers[1].onmessage,lateError=workers[1].onerror;
   find(n=>n.tag==='button'&&text(n).startsWith('Cancel')).props.onClick();late({data:{result:value}});lateError({});render();assert(!lease.busy);assert(!button(downloadLabel));assertions++;

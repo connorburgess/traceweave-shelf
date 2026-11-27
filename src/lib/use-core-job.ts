@@ -18,11 +18,10 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
   },[busy]);
   function invalidate(){clearPhase();handle.current?.cancel();handle.current=null;setBusy(false);setHeartbeat("");}
   function run<T>(factory:()=>Worker, input:Record<string,unknown>, result:(value:T)=>void, error:(message:string)=>void) {
-    if(handle.current || lease.busy) {error("Another core job is active. Cancel it before starting a new one.");return;}
+    if(handle.current?.isCurrent() || lease.busy) {error("Another core job is active. Cancel it before starting a new one.");return;}
     setBusy(true);setHeartbeat("");
     // A terminal callback may run synchronously if construction/postMessage throws.
-    let terminal=false;
-    const finish=()=>{clearPhase();terminal=true;handle.current=null;if(mounted.current){setBusy(false);setHeartbeat("");}};
+    const finish=()=>{clearPhase();if(mounted.current){setBusy(false);setHeartbeat("");}};
     const job=lease.start<T>(factory,input,{
       phase:phase=>{
         pendingPhase.current=phase;
@@ -34,7 +33,8 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
       result:value=>{finish();if(mounted.current)result(value);},
       error:message=>{finish();if(mounted.current)error(message);},
     });
-    if(!terminal)handle.current=job;
+    // Retain terminal authority for download guards and unmount cleanup.
+    handle.current=job;
   }
-  return {busy,status,setStatus,heartbeat,invalidate,run};
+  return {busy,status,setStatus,heartbeat,invalidate,run,canDownload:()=>mounted.current && !!handle.current?.isValid()};
 }

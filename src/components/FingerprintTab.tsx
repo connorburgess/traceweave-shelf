@@ -12,7 +12,7 @@ import { useCoreJob } from "@/lib/use-core-job";
 export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   const [profile, setProfile] = useState<CompareProfileId>("go-tokens");
   const [files, setFiles] = useState<File[]>([]);
-  const {busy:running,status,setStatus,heartbeat,invalidate,run}=useCoreJob(lease,"Select files and an extraction profile.");
+  const {busy:running,status,setStatus,heartbeat,canDownload,invalidate,run}=useCoreJob(lease,"Select files and an extraction profile.");
   const [error, setError] = useState("");
   const [result, setResultState] = useState<FingerprintOutput | null>(null);
   const currentResult=useRef<FingerprintOutput|null>(null);
@@ -51,7 +51,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   }
 
   function download(value: FingerprintOutput, name: string, config=false) {
-    if(currentResult.current!==value)return;
+    if(!canDownload() || currentResult.current!==value)return;
     const bytes=config?new TextEncoder().encode(value.config):value.bytes;
     const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/json" }));
     const a = document.createElement("a"); a.href = url; a.download = name; a.click();

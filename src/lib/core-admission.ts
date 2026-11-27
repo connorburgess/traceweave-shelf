@@ -9,8 +9,11 @@ export const CONFIG_LIMIT = 65_536;
 export const ENTRY_LIMIT = 1000;
 export const READ_CHUNK = 262_144;
 export interface SourceMetadata { name: string; size: number }
-export function checkDocument(file: SourceMetadata | null, limit: number, label: string): asserts file is SourceMetadata {
+export function requireDocument(file: SourceMetadata | null, label: string): asserts file is SourceMetadata {
   if (!file) throw new Error(`Select ${label}.`);
+}
+export function checkDocument(file: SourceMetadata | null, limit: number, label: string): asserts file is SourceMetadata {
+  requireDocument(file, label);
   if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > limit) throw new Error(`${label}: maximum ${limit.toLocaleString("en-US")} bytes; refused before reading.`);
 }
 /** Call after ALL individual metadata predicates; IDs occur once in the frame. */

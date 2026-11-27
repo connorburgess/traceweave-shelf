@@ -11,7 +11,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   const [result,setResultState]=useState<ReplayResult|null>(null);
   const currentResult=useRef<ReplayResult|null>(null);
   function setResult(value:ReplayResult|null){currentResult.current=value;setResultState(value);}
-  const {busy,status,setStatus,heartbeat,invalidate:stop,run}=useCoreJob(lease,"Select a format, existing report/body and exact replay dependencies.");
+  const {busy,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select a format, existing report/body and exact replay dependencies.");
   const [error,setError]=useState("");
   function invalidate(){stop();setResult(null);setError("");setStatus("Inputs changed. Run a new replay.");}
   function start(){
@@ -32,7 +32,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
       catch(err){setSelection(s=>({...s,[key]:null}));setError(err instanceof Error?err.message:"Selection refused before reading.");}
     }}/><p>{selection[key]?.name??"No file selected"}</p>
   </div>;}
-  function download(){const result=currentResult.current;if(!result)return;const url=URL.createObjectURL(new Blob([result.bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="replayed.body.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  function download(){const result=currentResult.current;if(!canDownload() || !result)return;const url=URL.createObjectURL(new Blob([result.bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="replayed.body.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   return <section aria-labelledby="replay-title">
     <div className="section-header"><div><h1 className="section-title" id="replay-title">Replay report</h1>
       <p className="section-lead">Experimental draft. Recompute a comparison from explicitly supplied exact catalogue/config bytes and compare its canonical body digest.

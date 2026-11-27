@@ -3,7 +3,7 @@ import type { CoreObservation } from "./core-observation";
 import type { TraceweaveWasmInstance } from "./wasm";
 import { COMPARE_PROFILES } from "./wasm";
 import { EXTENSIONS } from "./fingerprint";
-import { FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT, CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument, sourceFrameBytes, checkCombined } from "./core-admission";
+import { FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT, CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, requireDocument, checkDocument, sourceFrameBytes, checkCombined } from "./core-admission";
 export { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./core-admission";
 import type { SourceMetadata } from "./fingerprint";
 
@@ -35,6 +35,14 @@ export function admitCandidateSourceMetadata(sources: SourceMetadata[]) {
 }
 export function admitComparison(selection: CompareSelection) {
   if (selection.mode !== "catalogues" && selection.mode !== "sources") throw new Error("Unsupported comparison path.");
+  // Q1 is complete before any Q2 metadata predicate.
+  requireDocument(selection.reference, "reference catalogue");
+  requireDocument(selection.comparisonConfig, "comparison configuration");
+  if (selection.mode === "catalogues") requireDocument(selection.candidate, "candidate catalogue");
+  else {
+    requireDocument(selection.extractionConfig, "candidate extraction configuration");
+    if (!selection.sources.length || selection.sources.length > FILE_LIMIT) throw new Error(`Select 1–${FILE_LIMIT} candidate source files.`);
+  }
   checkDocument(selection.reference, CATALOGUE_LIMIT, "reference catalogue");
   checkDocument(selection.comparisonConfig, CONFIG_LIMIT, "comparison configuration");
   let total = selection.reference.size + selection.comparisonConfig.size;
