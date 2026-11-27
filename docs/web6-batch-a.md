@@ -2,6 +2,14 @@
 
 This implementation covers Fingerprint (F), both catalogue Compare paths (C) and report replay (V). It is not a WEB.6 baseline, numerical freeze or conformance result. Registration/Verify registration (R), legacy pasted-text Compare and the accepted Testing page are separate; no signing, consent, trust or storage behavior is added here.
 
+## Release/change note — accepted implementation, publication pending
+
+The bounded Fingerprint, Catalogue comparison and Replay report implementation chain was independently accepted through `99a1a8bce5382a0345fa7e19d9bfd44575f9c016`; Batch A and its corrections were independently accepted at `ca04e1ab0260774c8663debb6c994538aa887641`. This note describes that source, not a deployment receipt or WEB.6 certification.
+
+Admission compatibility changes are intentional: generated Fingerprint catalogues and loaded replay bodies/reports tighten from8 MiB to4 MiB. Derived Compare catalogues are also bounded at4 MiB. Whole combined input/request admission remains8 MiB, separately from the8 MiB generated Compare/Replay body export cap. Exact config bytes, UTF-8 source IDs (once each) and numeric source framing `4+sum(8+UTF8(ID)+sourceBytes)` count toward combined admission; passing individual caps does not imply the combined request fits. Generated-output caps are checked after construction and do not bound peak memory.
+
+Completed current results remain downloadable until selection/new Start/navigation/unmount invalidates their authority; already downloaded files remain unchanged. Optional bounded local observation uses a null default and supplies no baseline, privacy, performance, accessibility or WEB.6 certification. The exact current loader/WASM and historical loader identities are retained below; original fixed-case records keep their historical pins. Registration Batch B is outside this change and remains unapproved/unimplemented. M3 HOLD; WEB.6 open.
+
 ## Input, derived document and export dimensions
 
 Product limits: source1,048,576 B,32 source files, source-only aggregate8,388,608 B, config65,536 B, catalogue/loaded report/body4,194,304 B,1,000 entries per validated C/V catalogue, whole core input8,388,608 B, report-body export8,388,608 B. F can admit at most32 source artifacts, so its source count already dominates1,000 entries. Generated F/C catalogues use the4 MiB document cap. These are implementation dimensions, not frozen budgets or browser-capacity promises. Output caps are checked after construction and do not bound peak memory.
