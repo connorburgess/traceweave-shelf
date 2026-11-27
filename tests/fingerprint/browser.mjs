@@ -1,0 +1,117 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import cp from 'node:child_process';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+const root=process.cwd(), evidence=process.env.FINGERPRINT_EVIDENCE_DIR;
+function retain(name, data) { if (evidence) { fs.mkdirSync(evidence, {recursive:true}); fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n'); } }
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shelf-fingerprint-browser-'));
+const download=path.join(tmp,'downloads');fs.mkdirSync(download);
+const source=path.join(tmp,'case.go');fs.writeFileSync(source,'package main\nfunc Sum(a,b int) int { return a+b }\n');
+const requests=[];
+let failWasm=false;
+let holdWasm=false; const held=[];
+let diagnostic=()=>({requests});
+const server=http.createServer((req,res)=>{
+ const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+ const file=path.resolve(root,'out','.'+(pathname==='/'?'/index.html':pathname));
+ if(!file.startsWith(path.join(root,'out')+path.sep)){res.writeHead(403).end();return;}
+ requests.push(pathname);
+ if (holdWasm && pathname==='/wasm/tw_wasm.wasm') {held.push(res);return;}
+ if (failWasm && pathname==='/wasm/tw_wasm.wasm') {res.writeHead(503).end();return;}
+ if(!fs.existsSync(file)){res.writeHead(404).end();return;}
+ res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.wasm')?'application/wasm':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(file));
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const origin=`http://127.0.0.1:${server.address().port}`;
+const chrome=cp.spawn(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',[
+ '--headless=new','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-component-update','--disable-sync','--disable-extensions','--disable-default-apps','--metrics-recording-only','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',`--user-data-dir=${tmp}/profile`,'--remote-debugging-port=0','about:blank'
+],{stdio:'ignore'});
+let ws;
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+try {
+ let port;
+ for(let i=0;i<100;i++){try{port=fs.readFileSync(tmp+'/profile/DevToolsActivePort','utf8').split('\n');break;}catch{await delay(100);}}
+ assert(port,'Chrome CDP readiness');
+ ws=new WebSocket(`ws://127.0.0.1:${port[0]}${port[1]}`);
+ await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});
+ let next=0;const pending=new Map(),events=[];
+ ws.onmessage=({data})=>{const m=JSON.parse(data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(m.error) p.reject(Error(JSON.stringify(m.error))); else p.resolve(m.result);}else events.push(m);};
+ const send=(method,params={},sessionId)=>new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params,sessionId}));});
+ const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+ const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
+ const call=(m,p)=>send(m,p,sessionId);
+ diagnostic=()=>({requests,events:events.filter(e=>["Runtime.exceptionThrown","Network.loadingFailed","Runtime.consoleAPICalled"].includes(e.method))});
+ const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
+ const wait=async expression=>{for(let i=0;i<150;i++){if(await evaluate(expression))return;await delay(100);}throw Error('Timed out: '+expression+' text='+await evaluate('document.body.innerText'));};
+ const waitDownload=async name=>{
+  for(let i=0;i<100;i++){
+   const begun=events.find(e=>e.method==='Browser.downloadWillBegin'&&e.params.suggestedFilename===name);
+   if(begun&&events.some(e=>e.method==='Browser.downloadProgress'&&e.params.guid===begun.params.guid&&e.params.state==='completed')&&fs.existsSync(path.join(download,name)))return;
+   await delay(100);
+  }
+  throw Error('Download did not complete: '+name);
+ };
+ const key=async(key,code=key)=>{await call('Input.dispatchKeyEvent',{type:'keyDown',key,code,text:key==='Enter'?'\r':undefined,windowsVirtualKeyCode:key==='Enter'?13:key==='Tab'?9:0});await call('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:key==='Enter'?13:key==='Tab'?9:0});};
+ await call('Page.enable');await call('Runtime.enable');await call('Page.bringToFront');
+ await call('Network.enable');
+ await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:download,eventsEnabled:true});
+ await call('Page.navigate',{url:origin});
+ await wait(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Fingerprint')`);
+ await wait(`document.readyState === 'complete'`); await delay(1000);
+ // Native keyboard activation after asset loading/hydration; no readiness timing claim.
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint').focus()`);await key('Enter');
+ await wait(`!!document.querySelector('#fingerprint-files')`);
+ assert.equal(await evaluate(`document.querySelector('#fingerprint-files').getAttribute('type')`),'file');
+ assert.equal(await evaluate(`document.querySelector('label[for="fingerprint-files"]').textContent`),'Choose source files, or drop them here');
+ await evaluate(`document.querySelector('#fingerprint-profile').focus()`);await key('Tab');
+ assert.equal(await evaluate('document.activeElement.id'),'fingerprint-files');
+ const doc=await call('DOM.getDocument');const node=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#fingerprint-files'});
+ // CDP substitutes only for OS file chooser; native chooser usability is not asserted.
+ await call('DOM.setFileInputFiles',{nodeId:node.nodeId,files:[source]});
+ await wait(`document.body.innerText.includes('1 file(s) selected')`);
+ await evaluate(`document.querySelector('#fingerprint-files').focus()`);await key('Tab');
+ assert.equal(await evaluate('document.activeElement.textContent'),'Fingerprint files');
+ await key('Enter');
+ await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Download catalogue').focus()`);await key('Enter');
+ await waitDownload('go-tokens.catalogue.json');
+ const bytes=fs.readFileSync(download+'/go-tokens.catalogue.json');
+ await key('Tab');assert.equal(await evaluate('document.activeElement.textContent'),'Download exact configuration');await key('Enter');
+ await waitDownload('go-tokens.config.json');
+ const cli=process.env.TRACEWEAVE_CLI;assert(cli);
+ const native=cp.execFileSync(cli,['build-catalogue','--config',download+'/go-tokens.config.json','--source',`case.go=${source}`,'--out','-']);assert.deepEqual(bytes,native);
+ // Drop path uses the same File objects, with no input text decoding by the UI.
+ await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File(['package main\\nfunc Sum(a,b int) int { return a+b }\\n'],'drop.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
+ await wait(`document.body.innerText.includes('drop.go —')`);
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').focus()`);await key('Enter');
+ await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
+ // Over-limit selection is refused before worker start, preserving a clear error and removing stale export.
+ await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([new Uint8Array(1048577)],'large.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
+ await wait(`document.body.innerText.includes('maximum source size')`);
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),false);
+ // Cancel during a deliberately delayed local asset response, not a core phase/timing budget probe.
+ holdWasm=true;
+ await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File(['package main\\nfunc Sum(a,b int)int{return a+b}'],'retry.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
+ await wait(`document.body.innerText.includes('retry.go —')`);
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
+ for(let i=0;i<100&&!held.length;i++)await delay(50);
+ assert(held.length,'asset request reached controlled delay');
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Cancel fingerprinting').click()`);
+ await wait(`document.body.innerText.includes('Cancelled. No catalogue')`);
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),false);
+ holdWasm=false; for(const res of held) {if(!res.destroyed) res.end(fs.readFileSync(path.join(root,'out/wasm/tw_wasm.wasm')));}
+ // A real asset refusal must not publish a catalogue; a subsequent job can recover.
+ failWasm=true;
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
+ await wait(`!!document.querySelector('[role="alert"]')`);
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),false);
+ failWasm=false;
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
+ await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
+ const report={chrome:(await send('Browser.getVersion')),scope:'Disposable local headless Chrome; synthetic files only; no shared browser. CDP file injection substitutes for native chooser, not an OS chooser accessibility test.',keyboard:['Enter activates Fingerprint navigation','Tab moves profile -> file input -> Start','Enter starts actual worker job','Enter downloads exact catalogue','Tab then Enter downloads config'],cliByteEqualDownload:true,sha256:createHash('sha256').update(bytes).digest('hex'),dropJobComplete:true,overLimitRefusal:true,assetLoadJobCancelled:true,assetFailureRefused:true,retryRecovered:true,requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
+ assert.equal(report.exceptions.length,0);
+ retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
+} catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}
