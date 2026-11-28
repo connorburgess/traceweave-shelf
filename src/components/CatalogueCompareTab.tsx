@@ -41,7 +41,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       A fingerprint or a match is not proof of ownership, authorship or copying. A catalogue made today says nothing about when the content existed; timestamped, signed records are M4.</p>
     </div></div>
     <div className="panel">
-      <label className="field-label" htmlFor="catalogue-path">Comparison input path</label>
+      <label className="field-label" htmlFor="catalogue-path">What are you comparing?</label>
       <select id="catalogue-path" className="input" disabled={busy} value={selection.mode} onChange={e=>{invalidate();setSelection({...empty,mode:e.target.value as CompareFiles["mode"]});}}>
         <option value="catalogues">Two catalogues</option><option value="sources">Catalogue and source files</option>
       </select>
@@ -53,7 +53,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       {field("reference","Reference catalogue")}
       {selection.mode==="catalogues"?field("candidate","Candidate catalogue"):<>
         {field("extractionConfig","Candidate extraction configuration (exact bytes)")}
-        <label className="field-label" htmlFor="catalogue-sources">Candidate source files (one supported profile, IDs are unique plain filenames)</label>
+        <label className="field-label" htmlFor="catalogue-sources">Candidate source files (one profile; unique filenames)</label>
         <input id="catalogue-sources" type="file" multiple disabled={busy} onChange={e=>{
           invalidate();const files=Array.from(e.target.files??[]);
           try {admitCandidateSourceMetadata(files);setSelection(s=>({...s,sources:files}));}

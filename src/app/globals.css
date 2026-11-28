@@ -347,6 +347,12 @@ textarea:focus-visible,
 }
 
 .nav-tabs {
+  /* Leave room inside the scroller for the existing four-pixel focus ring. */
+  padding: 4px;
+  margin: -4px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
   display: flex;
   align-items: center;
   gap: 0.25rem;
@@ -1008,4 +1014,30 @@ textarea:focus-visible,
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+/* Registration refinement: existing ledger palette, native controls and focus. */
+.registration-fields { border: 0; margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+.registration-identity-fields { grid-template-columns: minmax(0, 1fr) !important; }
+.registration-fields .field-hint { display: block; }
+.field-error { color: var(--tw-mismatch); font-size: 0.84rem; margin: 0.4rem 0 0; }
+.input[aria-invalid="true"] { border-color: var(--tw-mismatch); }
+.error-feedback { display: flex; align-items: start; justify-content: space-between; gap: 0.75rem; }
+.error-feedback .btn { flex-shrink: 0; }
+.verification-heading { font-size: 1.15rem; line-height: 1.35; margin: 0; font-weight: 600; }
+.verification-rows { margin: 0; }
+.verification-row { display: grid; grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr); gap: 1rem; padding: 0.85rem 0; border-top: 1px solid var(--tw-border); }
+.verification-row dt { font-weight: 500; }
+.verification-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.verification-row p { margin: 0.3rem 0 0; font-size: 0.84rem; color: var(--tw-text-muted); }
+.verification-outcome { font-weight: 500; }
+.verification-ok { color: var(--tw-verified); }
+.verification-attention { color: var(--tw-mismatch); }
+.verification-details { border-top: 1px solid var(--tw-border); padding-top: 0.85rem; min-width: 0; }
+.verification-details summary { cursor: pointer; font-weight: 500; }
+.verification-details[open] summary { margin-bottom: 1rem; }
+@media (max-width: 600px) {
+  .registration-form-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .verification-row { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+  .error-feedback { flex-wrap: wrap; }
 }

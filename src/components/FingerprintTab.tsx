@@ -67,7 +67,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
         A catalogue made today says nothing about when the content existed; timestamped, signed records are M4.</p>
     </div></div>
     <div className="panel">
-      <label className="field-label" htmlFor="fingerprint-profile">Extraction profile</label>
+      <label className="field-label" htmlFor="fingerprint-profile">Fingerprint profile</label>
       <select id="fingerprint-profile" className="input" value={profile} disabled={running}
         onChange={e => { invalidate(); setProfile(e.target.value as CompareProfileId); setFiles([]); setResult(null); setError(""); if (input.current) input.current.value = ""; setStatus("Profile changed. Select matching source files."); }}>
         {Object.values(COMPARE_PROFILES).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}

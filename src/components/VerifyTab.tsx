@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import type { ShelfCard, VerificationResultJson, VerifierPolicy } from "@/lib/types";
+import { explainVerificationError, summarizeVerification } from "@/lib/verification-summary";
 import { runOfflineVerify } from "@/lib/wasm";
 import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";
@@ -23,22 +24,32 @@ export function VerifyTab({
   const [bundleName, setBundleName] = useState(() =>
     preloadedCard ? `${preloadedCard.twRef}.bundle.json` : "",
   );
-  const [artifactBytes, setArtifactBytes] = useState<Uint8Array | null>(() =>
+  const [preloadedBytes] = useState<Uint8Array | null>(() =>
     preloadedCard?.sampleArtifactText
       ? new TextEncoder().encode(preloadedCard.sampleArtifactText)
       : null,
   );
+  const [artifactBytes, setArtifactBytes] = useState<Uint8Array | null>(preloadedBytes);
   const [artifactName, setArtifactName] = useState(() =>
     preloadedCard?.sampleArtifactText ? preloadedCard.subjectName : "",
   );
   const [allowSimulated, setAllowSimulated] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{
+  const [checkedResult, setResult] = useState<{
     twRef: string;
     verification: VerificationResultJson;
     renderedText: string;
+    checkedBundle: string;
+    checkedArtifact: Uint8Array | null;
+    checkedSimulated: boolean;
+    checkedPolicy: VerifierPolicy;
   } | null>(null);
+
+  // Never describe earlier inputs as the current verification result.
+  const result = checkedResult && checkedResult.checkedBundle === bundleJson &&
+    checkedResult.checkedArtifact === artifactBytes && checkedResult.checkedSimulated === allowSimulated &&
+    checkedResult.checkedPolicy === policy ? checkedResult : null;
 
   const bundleInputRef = useRef<HTMLInputElement | null>(null);
   const artifactInputRef = useRef<HTMLInputElement | null>(null);
@@ -53,6 +64,7 @@ export function VerifyTab({
       return;
     }
     setError(null);
+    setResult(null);
     setRunning(true);
     try {
       const out = await runOfflineVerify({
@@ -61,7 +73,7 @@ export function VerifyTab({
         artifactBytes: nextArtifactBytes,
         allowSimulated: nextAllowSim,
       });
-      setResult(out);
+      setResult({...out, checkedBundle: nextBundleJson, checkedArtifact: nextArtifactBytes, checkedSimulated: nextAllowSim, checkedPolicy: policy});
     } catch (err) {
       setResult(null);
       setError(err instanceof Error ? err.message : "Verification failed.");
@@ -74,9 +86,7 @@ export function VerifyTab({
     if (!preloadedCard) return;
     let cancelled = false;
     const json = JSON.stringify(preloadedCard.bundle, null, 2);
-    const bytes = preloadedCard.sampleArtifactText
-      ? new TextEncoder().encode(preloadedCard.sampleArtifactText)
-      : null;
+    const bytes = preloadedBytes;
     runOfflineVerify({
       bundleJson: json,
       policyJson: JSON.stringify(policy),
@@ -85,7 +95,7 @@ export function VerifyTab({
     })
       .then((out) => {
         if (!cancelled) {
-          setResult(out);
+          setResult({...out, checkedBundle: json, checkedArtifact: bytes, checkedSimulated: false, checkedPolicy: policy});
           setError(null);
         }
       })
@@ -97,7 +107,7 @@ export function VerifyTab({
     return () => {
       cancelled = true;
     };
-  }, [preloadedCard, policy]);
+  }, [preloadedCard, policy, preloadedBytes]);
 
   const handleLoadCard = (card: ShelfCard) => {
     const json = JSON.stringify(card.bundle, null, 2);
@@ -111,17 +121,7 @@ export function VerifyTab({
     void executeVerify(json, bytes, allowSimulated);
   };
 
-  const outcomeChipClass = (outcome: string) => {
-    if (["ok", "valid", "trusted", "match", "quorum-met"].includes(outcome)) {
-      return "chip chip-ok";
-    }
-    if (
-      ["invalid", "mismatch", "untrusted", "disputed", "compromised", "revoked"].includes(outcome)
-    ) {
-      return "chip chip-mismatch";
-    }
-    return "chip chip-neutral";
-  };
+  const summary = result ? summarizeVerification(result.verification) : null;
 
   return (
     <div>
@@ -129,9 +129,9 @@ export function VerifyTab({
         <div>
           <h1 className="section-title">Verify registration bundle</h1>
           <p className="section-lead">
-            Inspect any <span className="mono">.bundle.json</span> registration offline using the
-            Traceweave WASM verifier and your local trust policy. Optionally supply the artifact
-            file to check exact byte digest and salted possession.
+            Check a registration bundle’s signature and your local key-trust policy.
+            Add the original file only if you also want to check its exact bytes.
+            Processing is local after the verifier assets load.
           </p>
         </div>
       </div>
@@ -167,7 +167,7 @@ export function VerifyTab({
       )}
 
       <div className="workbench-grid">
-        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+        <div className="panel" onChange={() => setError(null)} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <div>
             <div className="field-label">1. Registration bundle (.bundle.json)</div>
             <input
@@ -223,7 +223,7 @@ export function VerifyTab({
           </div>
 
           <div>
-            <div className="field-label">2. Artifact file (optional, for byte-match check)</div>
+            <div className="field-label">2. Original file (optional byte check)</div>
             <input
               ref={artifactInputRef}
               type="file"
@@ -261,7 +261,7 @@ export function VerifyTab({
               <div style={{ fontSize: "0.86rem", fontWeight: 500 }}>
                 {artifactBytes
                   ? `${artifactName} (${artifactBytes.byteLength.toLocaleString()} bytes)`
-                  : "Drop artifact file to check digest & possession (optional)"}
+                  : "Add the original file to check its bytes (optional)"}
               </div>
             </div>
             {artifactBytes && (
@@ -274,7 +274,7 @@ export function VerifyTab({
                   setArtifactName("");
                 }}
               >
-                Clear artifact file
+                Clear original file
               </button>
             )}
           </div>
@@ -294,7 +294,7 @@ export function VerifyTab({
               checked={allowSimulated}
               onChange={(e) => setAllowSimulated(e.target.checked)}
             />
-            Allow simulated placeholder time fixtures (marked explicitly in §11 output)
+            Allow simulated time fixtures (testing only; not external time proof)
           </label>
 
           {error && (
@@ -309,7 +309,7 @@ export function VerifyTab({
                 fontSize: "0.84rem",
               }}
             >
-              {error}
+              <div className="error-feedback"><div><p style={{ margin: 0 }}>{explainVerificationError(error)}</p><details><summary>Error details</summary><pre className="render-pre">{error}</pre></details></div><button type="button" className="btn btn-sm" onClick={() => setError(null)}>Dismiss error</button></div>
             </div>
           )}
 
@@ -342,120 +342,36 @@ export function VerifyTab({
           {result ? (
             <>
               <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-                <div>
-                  <div
-                    className="mono"
-                    style={{
-                      fontSize: "0.72rem",
-                      textTransform: "uppercase",
-                      letterSpacing: "0.05em",
-                      color: "var(--tw-text-muted)",
-                    }}
-                  >
-                    Computed Reference (WASM)
+                {summary && <>
+                  <div role="status" aria-live="polite">
+                    <h2 className="verification-heading">{summary.headline}</h2>
+                    <p className="field-hint">Signature, local key trust, file bytes and time evidence are separate checks.</p>
                   </div>
-                  <div
-                    className="mono"
-                    style={{
-                      marginTop: "0.25rem",
-                      fontSize: "0.95rem",
-                      fontWeight: 500,
-                      color: "var(--tw-accent)",
-                      wordBreak: "break-all",
-                    }}
-                  >
-                    {result.twRef}
-                  </div>
-                </div>
-
+                  <dl className="verification-rows">
+                    {summary.rows.map(row => <div key={row.label} className="verification-row">
+                      <dt>{row.label}</dt>
+                      <dd><strong className={`verification-outcome verification-${row.tone}`}>{row.outcome}</strong><p>{row.detail}</p></dd>
+                    </div>)}
+                  </dl>
+                </>}
                 <div>
-                  <div className="field-label">Strict §11 allow-list output</div>
-                  <pre className="render-pre">{result.renderedText}</pre>
+                  <div className="field-label">Verifier’s record text</div>
+                  <pre className="render-pre" aria-label="Required registration record text">{result.renderedText}</pre>
                 </div>
-
-                <div>
-                  <div className="field-label">Structured verification outcomes</div>
-                  <table className="ledger-table">
-                    <thead>
-                      <tr>
-                        <th>Check</th>
-                        <th>Outcome</th>
-                        <th>Detail</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td>Envelope &amp; Statement</td>
-                        <td>
-                          <span className={outcomeChipClass(result.verification.outcomes.envelope)}>
-                            {result.verification.outcomes.envelope}
-                          </span>
-                        </td>
-                        <td className="mono" style={{ fontSize: "0.76rem" }}>
-                          statement: {result.verification.outcomes.statement}
-                        </td>
-                      </tr>
-                      {result.verification.outcomes.signatures.map((sig, idx) => (
-                        <tr key={sig.index}>
-                          <td>Signature #{sig.index}</td>
-                          <td>
-                            <span className={outcomeChipClass(sig.outcome)}>{sig.outcome}</span>
-                          </td>
-                          <td className="mono" style={{ fontSize: "0.76rem" }}>
-                            key {sig.keyid} · policy:{" "}
-                            {result.verification.outcomes.signerTrust[idx]?.outcome ?? "unknown"}
-                          </td>
-                        </tr>
-                      ))}
-                      {result.verification.outcomes.subjects.map((subj, idx) => (
-                        <tr key={subj.index}>
-                          <td>Subject #{subj.index}</td>
-                          <td>
-                            <span className={outcomeChipClass(subj.outcome)}>{subj.outcome}</span>
-                          </td>
-                          <td className="mono" style={{ fontSize: "0.76rem" }}>
-                            possession:{" "}
-                            {result.verification.outcomes.possession[idx]?.outcome ?? "not-supplied"}
-                          </td>
-                        </tr>
-                      ))}
-                      {result.verification.outcomes.time?.map((t) => (
-                        <tr key={t.signatureIndex}>
-                          <td>Time evidence #{t.signatureIndex}</td>
-                          <td>
-                            <span className={outcomeChipClass(t.outcome)}>{t.outcome}</span>
-                          </td>
-                          <td className="mono" style={{ fontSize: "0.76rem" }}>
-                            {t.notAfter
-                              ? `notAfter ${t.notAfter}`
-                              : `${t.distinctRoots ?? 0} of ${t.quorum ?? policy.quorum} roots`}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <details className="verification-details">
+                  <summary>Technical details and raw outcomes</summary>
+                  <div className="field-label">Raw verification result (unchanged)</div>
+                  <pre className="render-pre">{JSON.stringify(result.verification, null, 2)}</pre>
+                </details>
               </div>
-              <LimitsBlock />
             </>
           ) : (
             <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-              <div
-                className="mono"
-                style={{
-                  fontSize: "0.74rem",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.05em",
-                  color: "var(--tw-text-muted)",
-                }}
-              >
-                Offline Registration Verification Output
-              </div>
+              <h2 className="verification-heading">Check a registration</h2>
               <p style={{ margin: 0, color: "var(--tw-text-muted)", fontSize: "0.9rem" }}>
-                Drop a <span className="mono">.bundle.json</span> file on the left (or pick one of
-                your Shelf cards above) to run registration verification in WebAssembly. After the
-                WASM assets load, verification uses your supplied bundle, artifact and policy
-                locally without contacting a verification service.
+                Load a <span className="mono">.bundle.json</span> file or choose a Shelf card,
+                then select Verify registration bundle. You can check the signature without
+                supplying the original file. A valid signature does not establish author identity or creation time.
               </p>
               <LimitsBlock />
             </div>

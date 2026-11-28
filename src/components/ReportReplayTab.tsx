@@ -35,7 +35,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   function download(){const result=currentResult.current;if(!canDownload() || !result)return;const url=URL.createObjectURL(new Blob([result.bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="replayed.body.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   return <section aria-labelledby="replay-title">
     <div className="section-header"><div><h1 className="section-title" id="replay-title">Replay report</h1>
-      <p className="section-lead">Experimental draft. Recompute a comparison from explicitly supplied exact catalogue/config bytes and compare its canonical body digest.
+      <p className="section-lead">Experimental draft. Check whether your catalogues and configuration reproduce a saved report’s body digest.
         A fingerprint or a match is not proof of ownership, authorship or copying. A catalogue made today says nothing about when the content existed; timestamped, signed records are M4.</p>
     </div></div>
     <div className="panel">

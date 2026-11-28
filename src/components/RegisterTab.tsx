@@ -15,6 +15,7 @@ import type {
   ShelfCard,
   VerifierPolicy,
 } from "@/lib/types";
+import { subjectLabelError, suggestSubjectLabel } from "@/lib/registration-label";
 import { runOfflineVerify } from "@/lib/wasm";
 import { ConcreteCard } from "./ConcreteCard";
 import { ArrowUpRightIcon, CopyIcon, DownloadIcon } from "./Icons";
@@ -39,6 +40,10 @@ export function RegisterTab({
   onVerifyCard,
 }: RegisterTabProps) {
   const [inputMode, setInputMode] = useState<"file" | "text">("file");
+  const [readingFile, setReadingFile] = useState(false);
+  const [originalFilename, setOriginalFilename] = useState("");
+  const [subjectTouched, setSubjectTouched] = useState(false);
+  const [suggestedLabel, setSuggestedLabel] = useState<string | null>(null);
   const [fileBytes, setFileBytes] = useState<Uint8Array | null>(null);
   const [textInput, setTextInput] = useState("");
   const [title, setTitle] = useState("");
@@ -53,7 +58,13 @@ export function RegisterTab({
   const [error, setError] = useState<string | null>(null);
   const [createdCard, setCreatedCard] = useState<ShelfCard | null>(null);
   const [copiedHtml, setCopiedHtml] = useState(false);
+  const fileRead = useRef(0);
+  const signingGuard = useRef(false);
+  const subjectInputRef = useRef<HTMLInputElement | null>(null);
+  const labelError = subjectLabelError(subjectName);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => () => { fileRead.current++; }, []);
 
   const activeBytes = useMemo(() => {
     if (inputMode === "file") return fileBytes;
@@ -83,14 +94,25 @@ export function RegisterTab({
   const handleFileSelected = async (file: File) => {
     setError(null);
     setCreatedCard(null);
-    const buf = new Uint8Array(await file.arrayBuffer());
-    setFileBytes(buf);
-    const cleanName = file.name.replace(/[/\\]/g, "_");
-    setSubjectName(cleanName);
-    if (!title.trim()) {
-      setTitle(cleanName.replace(/\.[^.]+$/, "") || cleanName);
+    const generation = ++fileRead.current;
+    setReadingFile(true);
+    setFileBytes(null);
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      if (generation !== fileRead.current) return;
+      const suggestion = suggestSubjectLabel(file.name);
+      setFileBytes(buf);
+      setOriginalFilename(file.name);
+      setSubjectName(suggestion);
+      setSuggestedLabel(suggestion !== file.name ? suggestion : null);
+      setSubjectTouched(false);
+      if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, "") || file.name);
+      setMediaCategory(inferMediaCategory(file.name, file.type));
+    } catch {
+      if (generation === fileRead.current) setError("Could not read this file. Select it again before signing.");
+    } finally {
+      if (generation === fileRead.current) setReadingFile(false);
     }
-    setMediaCategory(inferMediaCategory(cleanName, file.type));
   };
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -153,19 +175,23 @@ export function RegisterTab({
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (signingGuard.current) return;
     setError(null);
 
+    if (readingFile) return;
     if (!activeBytes || activeBytes.byteLength === 0) {
       setError("Drop a file or paste text before signing.");
       return;
     }
 
-    const finalSubject =
-      subjectName.trim() || (inputMode === "text" ? "statement.txt" : "artifact.bin");
-    if (finalSubject.includes("/") || finalSubject.includes("\\") || finalSubject.includes("..")) {
-      setError("Subject filename must be a plain filename without path separators or '..'.");
+    setSubjectTouched(true);
+    if (labelError) {
+      setError("Review the signed subject label before signing.");
+      subjectInputRef.current?.focus();
       return;
     }
+    // Sign exactly the reviewed field value; never trim, default or normalize here.
+    const finalSubject = subjectName;
 
     let normalizedCreatedAt: string | undefined;
     if (claimedCreatedAt.trim()) {
@@ -198,6 +224,7 @@ export function RegisterTab({
             tool: aiDeclared !== "no-generative-ai" && trimmedTool ? trimmedTool : undefined,
           };
 
+    signingGuard.current = true;
     setSigning(true);
     try {
       const key = await onEnsureKey();
@@ -246,6 +273,7 @@ export function RegisterTab({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Local signing failed.");
     } finally {
+      signingGuard.current = false;
       setSigning(false);
     }
   };
@@ -280,15 +308,15 @@ export function RegisterTab({
         <div>
           <h1 className="section-title">Register</h1>
           <p className="section-lead">
-            Hash exact bytes with SHA-256, sign a <span className="mono">draft-5</span> DSSE
-            bundle with your local Ed25519 key, and compute its <span className="mono">tw1-</span>{" "}
-            reference offline via WASM.
+            Sign a record of your file’s exact bytes with a local key. Review the signed label,
+            then save the card and download its <span className="mono">draft-5</span> registration bundle.
           </p>
         </div>
       </div>
 
       <div className="workbench-grid">
-        <form className="panel" onSubmit={handleRegister}>
+        <form className="panel" aria-busy={signing} noValidate onSubmit={handleRegister} onChange={() => setError(null)}>
+          <fieldset className="registration-fields" disabled={signing}>
           <div style={{ display: "flex", gap: "0.4rem", marginBottom: "1rem" }}>
             <button
               type="button"
@@ -306,6 +334,8 @@ export function RegisterTab({
               className="filter-btn"
               aria-pressed={inputMode === "text"}
               onClick={() => {
+                fileRead.current++;
+                setReadingFile(false);
                 setInputMode("text");
                 setCreatedCard(null);
                 if (!subjectName) setSubjectName("statement.txt");
@@ -360,8 +390,8 @@ export function RegisterTab({
                 }}
               >
                 <div style={{ fontWeight: 500, fontSize: "0.92rem" }}>
-                  {fileBytes
-                    ? `${subjectName} (${fileBytes.byteLength.toLocaleString()} bytes)`
+                  {readingFile ? "Reading selected file…" : fileBytes
+                    ? `${originalFilename} (${fileBytes.byteLength.toLocaleString()} bytes)`
                     : "Drop any file here, or click to select"}
                 </div>
                 <div className="field-hint" style={{ marginTop: "0.35rem" }}>
@@ -407,6 +437,7 @@ export function RegisterTab({
           )}
 
           <div
+            className="registration-form-grid registration-identity-fields"
             style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
@@ -430,20 +461,31 @@ export function RegisterTab({
 
             <div>
               <label htmlFor="reg-subject" className="field-label">
-                Subject filename (signed)
+                Signed subject label
               </label>
               <input
                 id="reg-subject"
+                ref={subjectInputRef}
+                aria-describedby={`reg-subject-hint${subjectTouched && labelError ? " reg-subject-error" : ""}`}
+                aria-invalid={subjectTouched && Boolean(labelError)}
+                onBlur={() => setSubjectTouched(true)}
                 className="input mono"
                 type="text"
                 placeholder="e.g. ledger_hash.go"
                 value={subjectName}
-                onChange={(e) => setSubjectName(e.target.value)}
+                onChange={(e) => { setSubjectName(e.target.value); setCreatedCard(null); }}
               />
+              <p id="reg-subject-hint" className="field-hint">
+                1–64 ASCII characters: lowercase a–z, digits, dots, underscores or hyphens.
+                Start with a letter or digit. Included in the signature; your file is unchanged.
+              </p>
+              {suggestedLabel && <p className="field-hint">Suggested from your filename: <span className="mono">{suggestedLabel}</span>. Review or edit before signing.</p>}
+              {subjectTouched && labelError && <p id="reg-subject-error" className="field-error" role="alert">{labelError}</p>}
             </div>
           </div>
 
           <div
+            className="registration-form-grid"
             style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
@@ -453,7 +495,7 @@ export function RegisterTab({
           >
             <div>
               <label htmlFor="reg-medium" className="field-label">
-                Specimen medium
+                Type of work
               </label>
               <select
                 id="reg-medium"
@@ -532,7 +574,7 @@ export function RegisterTab({
                 fontSize: "0.84rem",
               }}
             >
-              {error}
+              <div className="error-feedback"><span>{error}</span><button type="button" className="btn btn-sm" onClick={() => setError(null)}>Dismiss error</button></div>
             </div>
           )}
 
@@ -554,12 +596,13 @@ export function RegisterTab({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={signing || !activeBytes || activeBytes.byteLength === 0}
+              disabled={signing || readingFile || !activeBytes || activeBytes.byteLength === 0}
             >
               {signing ? "Signing locally…" : "Sign & save to Shelf"}
               <ArrowUpRightIcon size={14} />
             </button>
           </div>
+          </fieldset>
         </form>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
@@ -605,7 +648,7 @@ export function RegisterTab({
               </div>
 
               <div>
-                <div className="field-label">Strict §11 allow-list rendering (WASM)</div>
+                <div className="field-label">Verifier’s required record text (§11)</div>
                 <pre className="render-pre">{createdCard.renderedText}</pre>
               </div>
             </div>
