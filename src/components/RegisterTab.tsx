@@ -59,6 +59,8 @@ export function RegisterTab({
   const [createdCard, setCreatedCard] = useState<ShelfCard | null>(null);
   const [copiedHtml, setCopiedHtml] = useState(false);
   const fileRead = useRef(0);
+  const fileReadPending = useRef(false);
+  // Disabled native controls do not disable custom drops or retained callbacks.
   const signingGuard = useRef(false);
   const subjectInputRef = useRef<HTMLInputElement | null>(null);
   const labelError = subjectLabelError(subjectName);
@@ -92,14 +94,16 @@ export function RegisterTab({
   const displayedSha256 = activeBytes && activeBytes.byteLength > 0 ? liveSha256 : "";
 
   const handleFileSelected = async (file: File) => {
+    if (signingGuard.current) return;
     setError(null);
     setCreatedCard(null);
     const generation = ++fileRead.current;
+    fileReadPending.current = true;
     setReadingFile(true);
     setFileBytes(null);
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
-      if (generation !== fileRead.current) return;
+      if (generation !== fileRead.current || signingGuard.current) return;
       const suggestion = suggestSubjectLabel(file.name);
       setFileBytes(buf);
       setOriginalFilename(file.name);
@@ -109,14 +113,18 @@ export function RegisterTab({
       if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, "") || file.name);
       setMediaCategory(inferMediaCategory(file.name, file.type));
     } catch {
-      if (generation === fileRead.current) setError("Could not read this file. Select it again before signing.");
+      if (generation === fileRead.current && !signingGuard.current) setError("Could not read this file. Select it again before signing.");
     } finally {
-      if (generation === fileRead.current) setReadingFile(false);
+      if (generation === fileRead.current && !signingGuard.current) {
+        fileReadPending.current = false;
+        setReadingFile(false);
+      }
     }
   };
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if (signingGuard.current) return;
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
     if (file) {
@@ -178,7 +186,8 @@ export function RegisterTab({
     if (signingGuard.current) return;
     setError(null);
 
-    if (readingFile) return;
+    // Also cover a read started before React commits the next render.
+    if (fileReadPending.current) return;
     if (!activeBytes || activeBytes.byteLength === 0) {
       setError("Drop a file or paste text before signing.");
       return;
@@ -225,6 +234,7 @@ export function RegisterTab({
           };
 
     signingGuard.current = true;
+    setIsDragging(false);
     setSigning(true);
     try {
       const key = await onEnsureKey();
@@ -323,6 +333,7 @@ export function RegisterTab({
               className="filter-btn"
               aria-pressed={inputMode === "file"}
               onClick={() => {
+                if (signingGuard.current) return;
                 setInputMode("file");
                 setCreatedCard(null);
               }}
@@ -334,7 +345,9 @@ export function RegisterTab({
               className="filter-btn"
               aria-pressed={inputMode === "text"}
               onClick={() => {
+                if (signingGuard.current) return;
                 fileRead.current++;
+                fileReadPending.current = false;
                 setReadingFile(false);
                 setInputMode("text");
                 setCreatedCard(null);
@@ -349,6 +362,7 @@ export function RegisterTab({
                 className="btn btn-sm btn-ghost"
                 style={{ marginLeft: "auto" }}
                 onClick={() => {
+                  if (signingGuard.current) return;
                   setTextInput(DEFAULT_SAMPLE_TEXT);
                   if (!title) setTitle("Archival Note");
                   if (!subjectName) setSubjectName("archival-note.txt");
@@ -367,6 +381,12 @@ export function RegisterTab({
                 type="file"
                 style={{ display: "none" }}
                 onChange={(e) => {
+                  if (signingGuard.current) {
+                    // A chooser opened earlier may finish now. Allow retrying the
+                    // refused file later without changing the reviewed selection.
+                    e.target.value = "";
+                    return;
+                  }
                   const f = e.target.files?.[0];
                   if (f) void handleFileSelected(f);
                 }}
@@ -375,17 +395,19 @@ export function RegisterTab({
                 className={`dropzone${isDragging ? " dropzone-active" : ""}`}
                 onDragOver={(e) => {
                   e.preventDefault();
+                  if (signingGuard.current) return;
                   setIsDragging(true);
                 }}
-                onDragLeave={() => setIsDragging(false)}
+                onDragLeave={() => { if (!signingGuard.current) setIsDragging(false); }}
                 onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => { if (!signingGuard.current) fileInputRef.current?.click(); }}
                 role="button"
-                tabIndex={0}
+                aria-disabled={signing}
+                tabIndex={signing ? -1 : 0}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    fileInputRef.current?.click();
+                    if (!signingGuard.current) fileInputRef.current?.click();
                   }
                 }}
               >
@@ -409,6 +431,7 @@ export function RegisterTab({
                 className="textarea mono"
                 value={textInput}
                 onChange={(e) => {
+                  if (signingGuard.current) return;
                   setTextInput(e.target.value);
                   setCreatedCard(null);
                 }}
@@ -455,7 +478,7 @@ export function RegisterTab({
                 type="text"
                 placeholder="e.g. Ledger Hash Module v0.4"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => !signingGuard.current && setTitle(e.target.value)}
               />
             </div>
 
@@ -468,12 +491,12 @@ export function RegisterTab({
                 ref={subjectInputRef}
                 aria-describedby={`reg-subject-hint${subjectTouched && labelError ? " reg-subject-error" : ""}`}
                 aria-invalid={subjectTouched && Boolean(labelError)}
-                onBlur={() => setSubjectTouched(true)}
+                onBlur={() => { if (!signingGuard.current) setSubjectTouched(true); }}
                 className="input mono"
                 type="text"
                 placeholder="e.g. ledger_hash.go"
                 value={subjectName}
-                onChange={(e) => { setSubjectName(e.target.value); setCreatedCard(null); }}
+                onChange={(e) => { if (signingGuard.current) return; setSubjectName(e.target.value); setCreatedCard(null); }}
               />
               <p id="reg-subject-hint" className="field-hint">
                 1–64 ASCII characters: lowercase a–z, digits, dots, underscores or hyphens.
@@ -501,7 +524,7 @@ export function RegisterTab({
                 id="reg-medium"
                 className="select"
                 value={mediaCategory}
-                onChange={(e) => setMediaCategory(e.target.value as MediaCategory)}
+                onChange={(e) => !signingGuard.current && setMediaCategory(e.target.value as MediaCategory)}
               >
                 <option value="code">Code / Repository</option>
                 <option value="writing">Writing / Document</option>
@@ -518,7 +541,7 @@ export function RegisterTab({
                 id="reg-ai"
                 className="select"
                 value={aiDeclared}
-                onChange={(e) => setAiDeclared(e.target.value as AiUseDeclared)}
+                onChange={(e) => !signingGuard.current && setAiDeclared(e.target.value as AiUseDeclared)}
               >
                 <option value="none">Not specified</option>
                 <option value="no-generative-ai">No generative AI</option>
@@ -539,7 +562,7 @@ export function RegisterTab({
                 type="text"
                 placeholder="e.g. izotope-rx-11"
                 value={aiTool}
-                onChange={(e) => setAiTool(e.target.value)}
+                onChange={(e) => !signingGuard.current && setAiTool(e.target.value)}
               />
               <span className="field-hint">
                 Single token using letters, digits, <span className="mono">. _ + -</span> (no spaces).
@@ -557,7 +580,7 @@ export function RegisterTab({
               type="text"
               placeholder="e.g. 2026-11-25T12:00:00Z"
               value={claimedCreatedAt}
-              onChange={(e) => setClaimedCreatedAt(e.target.value)}
+              onChange={(e) => !signingGuard.current && setClaimedCreatedAt(e.target.value)}
             />
           </div>
 
