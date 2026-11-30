@@ -10,6 +10,7 @@ import { ArrowUpRightIcon, CopyIcon, DownloadIcon } from "./Icons";
 interface ConcreteCardProps {
   card: ShelfCard;
   showActions?: boolean;
+  isInspected?: boolean;
   onInspect?: (card: ShelfCard) => void;
   onVerify?: (card: ShelfCard) => void;
   onDelete?: (card: ShelfCard) => void;
@@ -18,6 +19,7 @@ interface ConcreteCardProps {
 export function ConcreteCard({
   card,
   showActions = true,
+  isInspected = false,
   onInspect,
   onVerify,
   onDelete,
@@ -136,8 +138,8 @@ export function ConcreteCard({
             </div>
           </div>
 
-          <div className="qr-box" aria-label={`Reference code matrix for ${card.twRef}`}>
-            <svg viewBox="0 0 21 21" width="100%" height="100%" shapeRendering="crispEdges">
+          <div className="qr-box" role="img" aria-label={`Reference code matrix for ${card.twRef}`}>
+            <svg viewBox="0 0 21 21" width="100%" height="100%" shapeRendering="crispEdges" aria-hidden="true">
               <rect width="21" height="21" fill="#FFFFFF" />
               {matrix.map((row, r) =>
                 row.map((cell, c) =>
@@ -190,6 +192,7 @@ export function ConcreteCard({
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
+                aria-expanded={isInspected}
                 onClick={() => onInspect(card)}
               >
                 Record
@@ -199,6 +202,7 @@ export function ConcreteCard({
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
+                aria-label={`Remove ${card.title}`}
                 onClick={() => onDelete(card)}
                 style={{ marginLeft: "auto" }}
               >

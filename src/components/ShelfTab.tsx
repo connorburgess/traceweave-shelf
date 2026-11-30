@@ -158,7 +158,7 @@ export function ShelfTab({
             </div>
           </div>
 
-          <div className="specimen-strip" aria-label="Supported specimen media types">
+          <div className="specimen-strip" role="group" aria-label="Supported specimen media types">
             {[
               { src: "/card-art/specimen-code.jpg", label: "Code" },
               { src: "/card-art/specimen-writing.jpg", label: "Writing" },
@@ -219,6 +219,7 @@ export function ShelfTab({
                   <ConcreteCard
                     key={card.id}
                     card={card}
+                    isInspected={inspectedId === card.id}
                     onInspect={(c) => setInspectedId(c.id === inspectedId ? null : c.id)}
                     onVerify={onVerifyCard}
                     onDelete={onDeleteCard}
@@ -229,13 +230,24 @@ export function ShelfTab({
           )}
 
           {inspectedCard && (
-            <div className="panel" style={{ marginTop: "1.25rem" }}>
+            <section
+              className="panel"
+              aria-labelledby="record-inspection-title"
+              style={{ marginTop: "1.25rem" }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setInspectedId(null);
+                }
+              }}
+            >
               <div
                 style={{
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
                   gap: "1rem",
+                  flexWrap: "wrap",
                   marginBottom: "0.9rem",
                   paddingBottom: "0.75rem",
                   borderBottom: "1px solid var(--tw-border)",
@@ -252,7 +264,10 @@ export function ShelfTab({
                   >
                     §11 Record Inspection · {mediaCategoryLabel(inspectedCard.mediaCategory)}
                   </div>
-                  <h2 style={{ margin: "0.2rem 0 0", fontSize: "1.1rem", fontWeight: 600 }}>
+                  <h2
+                    id="record-inspection-title"
+                    style={{ margin: "0.2rem 0 0", fontSize: "1.1rem", fontWeight: 600 }}
+                  >
                     {inspectedCard.title}
                   </h2>
                 </div>
@@ -273,20 +288,22 @@ export function ShelfTab({
                   <pre className="render-pre">{inspectedCard.renderedText}</pre>
                 </div>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem", minWidth: 0 }}>
                   <div>
                     <div
                       style={{
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
+                        gap: "0.5rem",
+                        flexWrap: "wrap",
                         marginBottom: "0.35rem",
                       }}
                     >
                       <span className="field-label" style={{ marginBottom: 0 }}>
                         Zero-JS static HTML embed
                       </span>
-                      <div style={{ display: "flex", gap: "0.4rem" }}>
+                      <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
                         <button
                           type="button"
                           className="btn btn-sm"
@@ -317,7 +334,7 @@ export function ShelfTab({
                   <LimitsBlock />
                 </div>
               </div>
-            </div>
+            </section>
           )}
         </>
       )}

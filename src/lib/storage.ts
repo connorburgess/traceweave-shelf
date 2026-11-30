@@ -1,4 +1,9 @@
 import { createSignedRegistrationBundle, generateLocalEd25519Key } from "./crypto";
+import {
+  BACKUP_MAX_CARDS,
+  BACKUP_MAX_KEYS,
+  BACKUP_MAX_TRUSTED_KEYS,
+} from "./input-limits";
 import type {
   DeclaredAiUse,
   LocalSigningKey,
@@ -29,9 +34,22 @@ export function loadStoredCards(): ShelfCard[] {
   }
 }
 
-export function saveStoredCards(cards: ShelfCard[]): void {
+function writeStorageItem(key: string, value: string): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEYS.cards, JSON.stringify(cards));
+  try {
+    window.localStorage.setItem(key, value);
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === "QuotaExceededError" || err.code === 22)) {
+      throw new Error(
+        "Browser local storage quota exceeded. Export a backup or remove older cards before saving.",
+      );
+    }
+    throw new Error("Could not save to browser local storage.");
+  }
+}
+
+export function saveStoredCards(cards: ShelfCard[]): void {
+  writeStorageItem(STORAGE_KEYS.cards, JSON.stringify(cards));
 }
 
 export function loadStoredKeys(): LocalSigningKey[] {
@@ -47,8 +65,7 @@ export function loadStoredKeys(): LocalSigningKey[] {
 }
 
 export function saveStoredKeys(keys: LocalSigningKey[]): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEYS.keys, JSON.stringify(keys));
+  writeStorageItem(STORAGE_KEYS.keys, JSON.stringify(keys));
 }
 
 export function loadTrustedKeys(): string[] {
@@ -64,8 +81,7 @@ export function loadTrustedKeys(): string[] {
 }
 
 export function saveTrustedKeys(trustedKeys: string[]): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEYS.trustedKeys, JSON.stringify(trustedKeys));
+  writeStorageItem(STORAGE_KEYS.trustedKeys, JSON.stringify(trustedKeys));
 }
 
 export function loadLookbackDays(): number {
@@ -80,18 +96,20 @@ export function loadLookbackDays(): number {
 }
 
 export function saveLookbackDays(days: number): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEYS.lookbackDays, String(days));
+  writeStorageItem(STORAGE_KEYS.lookbackDays, String(days));
 }
 
 export function loadLastBackupAt(): string | null {
   if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(STORAGE_KEYS.lastBackupAt);
+  try {
+    return window.localStorage.getItem(STORAGE_KEYS.lastBackupAt);
+  } catch {
+    return null;
+  }
 }
 
 export function saveLastBackupAt(iso: string): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEYS.lastBackupAt, iso);
+  writeStorageItem(STORAGE_KEYS.lastBackupAt, iso);
 }
 
 export function buildVerifierPolicy(
@@ -142,22 +160,166 @@ export function exportBackupPayload(
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+const VALID_MEDIA_CATEGORIES = new Set<MediaCategory>(["code", "writing", "image", "audio"]);
+const VALID_TIME_STATUSES = new Set(["signed-only", "single-source", "quorum-met"]);
+
+function validateLocalSigningKey(value: unknown, index: number): LocalSigningKey {
+  if (!isPlainObject(value)) {
+    throw new Error(`Backup key entry #${index + 1} is not a valid object.`);
+  }
+  const {
+    keyid,
+    keySha256,
+    publicKeyHex,
+    privateKeyPkcs8Base64,
+    label,
+    createdAt,
+    status,
+  } = value;
+  if (
+    !isNonEmptyString(keyid) ||
+    !isNonEmptyString(keySha256) ||
+    !/^[0-9a-f]{64}$/i.test(keySha256) ||
+    !isNonEmptyString(publicKeyHex) ||
+    !/^[0-9a-f]{64}$/i.test(publicKeyHex) ||
+    !isNonEmptyString(privateKeyPkcs8Base64) ||
+    !isNonEmptyString(label) ||
+    !isNonEmptyString(createdAt) ||
+    (status !== "active" && status !== "retired")
+  ) {
+    throw new Error(`Backup key entry #${index + 1} is missing required key fields.`);
+  }
+  return {
+    keyid,
+    keySha256: keySha256.toLowerCase(),
+    publicKeyHex: publicKeyHex.toLowerCase(),
+    privateKeyPkcs8Base64,
+    label,
+    createdAt,
+    status,
+  };
+}
+
+function validateShelfCard(value: unknown, index: number): ShelfCard {
+  if (!isPlainObject(value)) {
+    throw new Error(`Backup card entry #${index + 1} is not a valid object.`);
+  }
+  const {
+    id,
+    twRef,
+    title,
+    subjectName,
+    mediaCategory,
+    contentKind,
+    artifactSha256,
+    artifactBytes,
+    keyid,
+    keySha256,
+    registeredAt,
+    timeStatus,
+    bundle,
+    renderedText,
+  } = value;
+  if (
+    !isNonEmptyString(id) ||
+    !isNonEmptyString(twRef) ||
+    typeof title !== "string" ||
+    !isNonEmptyString(subjectName) ||
+    typeof mediaCategory !== "string" ||
+    !VALID_MEDIA_CATEGORIES.has(mediaCategory as MediaCategory) ||
+    !isNonEmptyString(contentKind) ||
+    !isNonEmptyString(artifactSha256) ||
+    typeof artifactBytes !== "number" ||
+    !Number.isSafeInteger(artifactBytes) ||
+    artifactBytes < 0 ||
+    !isNonEmptyString(keyid) ||
+    !isNonEmptyString(keySha256) ||
+    !isNonEmptyString(registeredAt) ||
+    typeof timeStatus !== "string" ||
+    !VALID_TIME_STATUSES.has(timeStatus) ||
+    !isPlainObject(bundle) ||
+    typeof renderedText !== "string"
+  ) {
+    throw new Error(`Backup card entry #${index + 1} is missing required card fields.`);
+  }
+  return value as unknown as ShelfCard;
+}
+
 export function parseBackupPayload(jsonText: string): ShelfBackupPayload {
-  const parsed = JSON.parse(jsonText) as Partial<ShelfBackupPayload>;
+  if (!jsonText.trim()) {
+    throw new Error("Backup file is empty.");
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(jsonText);
+  } catch {
+    throw new Error("Backup file is not valid JSON.");
+  }
+  if (!isPlainObject(raw)) {
+    throw new Error("Backup file must contain a JSON object.");
+  }
+  const parsed = raw as Partial<ShelfBackupPayload>;
   if (parsed.backupVersion !== "traceweave-shelf-backup-v1") {
     throw new Error("Unrecognized backup format (expected traceweave-shelf-backup-v1).");
   }
   if (!Array.isArray(parsed.keys) || !Array.isArray(parsed.cards)) {
     throw new Error("Backup file is missing keys or cards arrays.");
   }
+  if (parsed.keys.length > BACKUP_MAX_KEYS) {
+    throw new Error(`Backup file exceeds the maximum of ${BACKUP_MAX_KEYS} keys.`);
+  }
+  if (parsed.cards.length > BACKUP_MAX_CARDS) {
+    throw new Error(`Backup file exceeds the maximum of ${BACKUP_MAX_CARDS} cards.`);
+  }
+  const validatedKeys = parsed.keys.map((item, idx) => validateLocalSigningKey(item, idx));
+  const validatedCards = parsed.cards.map((item, idx) => validateShelfCard(item, idx));
+
+  const rawTrusted = parsed.trustedKeys;
+  let validatedTrusted: string[] = [];
+  if (rawTrusted !== undefined) {
+    if (!Array.isArray(rawTrusted)) {
+      throw new Error("Backup file trustedKeys field must be an array.");
+    }
+    if (rawTrusted.length > BACKUP_MAX_TRUSTED_KEYS) {
+      throw new Error(
+        `Backup file exceeds the maximum of ${BACKUP_MAX_TRUSTED_KEYS} trusted keys.`,
+      );
+    }
+    const seen = new Set<string>();
+    for (let i = 0; i < rawTrusted.length; i++) {
+      const entry = rawTrusted[i];
+      if (typeof entry !== "string" || !/^[0-9a-f]{64}$/i.test(entry.trim())) {
+        throw new Error(`Backup trustedKeys entry #${i + 1} is not a 64-hex SHA-256 digest.`);
+      }
+      seen.add(entry.trim().toLowerCase());
+    }
+    validatedTrusted = Array.from(seen);
+  }
+
+  const rawDays = parsed.compromiseLookbackDays;
+  const lookbackDays =
+    typeof rawDays === "number" && Number.isFinite(rawDays)
+      ? Math.max(0, Math.min(365, Math.round(rawDays)))
+      : 30;
+
   return {
     backupVersion: "traceweave-shelf-backup-v1",
-    exportedAt: parsed.exportedAt ?? new Date().toISOString(),
-    keys: parsed.keys,
-    cards: parsed.cards,
-    trustedKeys: Array.isArray(parsed.trustedKeys) ? parsed.trustedKeys : [],
-    compromiseLookbackDays:
-      typeof parsed.compromiseLookbackDays === "number" ? parsed.compromiseLookbackDays : 30,
+    exportedAt:
+      typeof parsed.exportedAt === "string" && parsed.exportedAt.trim()
+        ? parsed.exportedAt
+        : new Date().toISOString(),
+    keys: validatedKeys,
+    cards: validatedCards,
+    trustedKeys: validatedTrusted,
+    compromiseLookbackDays: lookbackDays,
   };
 }
 

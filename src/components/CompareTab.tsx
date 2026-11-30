@@ -1,6 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import {
+  COMPARE_NAME_REGEX,
+  COMPARE_TEXT_LIMIT,
+  utf8ByteLength,
+} from "@/lib/input-limits";
 import type { CompareBodyJson, CompareProfileId } from "@/lib/types";
 import { COMPARE_PROFILES, runOfflineCompare } from "@/lib/wasm";
 import { ArrowUpRightIcon } from "./Icons";
@@ -30,6 +35,8 @@ export function CompareTab() {
   } | null>(null);
 
   const spec = COMPARE_PROFILES[profileId];
+  const refBytes = useMemo(() => utf8ByteLength(refText), [refText]);
+  const candBytes = useMemo(() => utf8ByteLength(candText), [candText]);
 
   const handleSelectProfile = (nextId: CompareProfileId) => {
     setProfileId(nextId);
@@ -48,9 +55,35 @@ export function CompareTab() {
       setError("Provide both a Reference and a Candidate input to compare.");
       return;
     }
+    if (refBytes > COMPARE_TEXT_LIMIT) {
+      setError(
+        `Reference input exceeds the ${COMPARE_TEXT_LIMIT.toLocaleString("en-US")}-byte limit (${refBytes.toLocaleString("en-US")} UTF-8 bytes). Shorten the input before comparing.`,
+      );
+      return;
+    }
+    if (candBytes > COMPARE_TEXT_LIMIT) {
+      setError(
+        `Candidate input exceeds the ${COMPARE_TEXT_LIMIT.toLocaleString("en-US")}-byte limit (${candBytes.toLocaleString("en-US")} UTF-8 bytes). Shorten the input before comparing.`,
+      );
+      return;
+    }
+    const cleanRefName = refName.trim() || "reference";
+    const cleanCandName = candName.trim() || "candidate";
+    if (!COMPARE_NAME_REGEX.test(cleanRefName)) {
+      setError(
+        "Reference filename must be 1–64 lowercase ASCII letters, digits, dots, underscores, or hyphens, starting with a letter or digit.",
+      );
+      return;
+    }
+    if (!COMPARE_NAME_REGEX.test(cleanCandName)) {
+      setError(
+        "Candidate filename must be 1–64 lowercase ASCII letters, digits, dots, underscores, or hyphens, starting with a letter or digit.",
+      );
+      return;
+    }
     setRunning(true);
     try {
-      const out = await runOfflineCompare(profileId, refName, refText, candName, candText);
+      const out = await runOfflineCompare(profileId, cleanRefName, refText, cleanCandName, candText);
       setReport(out);
     } catch (err) {
       setReport(null);
@@ -129,6 +162,7 @@ export function CompareTab() {
               alignItems: "center",
               justifyContent: "space-between",
               gap: "0.5rem",
+              flexWrap: "wrap",
               marginBottom: "0.55rem",
             }}
           >
@@ -139,9 +173,12 @@ export function CompareTab() {
               type="text"
               className="input mono"
               aria-label="Reference filename"
-              style={{ width: "180px", padding: "0.28rem 0.5rem", fontSize: "0.78rem" }}
+              style={{ width: "180px", maxWidth: "100%", padding: "0.28rem 0.5rem", fontSize: "0.78rem" }}
               value={refName}
-              onChange={(e) => setRefName(e.target.value)}
+              onChange={(e) => {
+                setRefName(e.target.value);
+                if (error) setError(null);
+              }}
             />
           </div>
           <textarea
@@ -149,8 +186,14 @@ export function CompareTab() {
             className="textarea mono"
             style={{ minHeight: "230px", fontSize: "0.8rem" }}
             value={refText}
-            onChange={(e) => setRefText(e.target.value)}
+            onChange={(e) => {
+              setRefText(e.target.value);
+              if (error) setError(null);
+            }}
           />
+          <span className="field-hint mono">
+            {refBytes.toLocaleString("en-US")} / {COMPARE_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes
+          </span>
         </div>
 
         <div className="panel">
@@ -160,6 +203,7 @@ export function CompareTab() {
               alignItems: "center",
               justifyContent: "space-between",
               gap: "0.5rem",
+              flexWrap: "wrap",
               marginBottom: "0.55rem",
             }}
           >
@@ -170,9 +214,12 @@ export function CompareTab() {
               type="text"
               className="input mono"
               aria-label="Candidate filename"
-              style={{ width: "180px", padding: "0.28rem 0.5rem", fontSize: "0.78rem" }}
+              style={{ width: "180px", maxWidth: "100%", padding: "0.28rem 0.5rem", fontSize: "0.78rem" }}
               value={candName}
-              onChange={(e) => setCandName(e.target.value)}
+              onChange={(e) => {
+                setCandName(e.target.value);
+                if (error) setError(null);
+              }}
             />
           </div>
           <textarea
@@ -180,8 +227,14 @@ export function CompareTab() {
             className="textarea mono"
             style={{ minHeight: "230px", fontSize: "0.8rem" }}
             value={candText}
-            onChange={(e) => setCandText(e.target.value)}
+            onChange={(e) => {
+              setCandText(e.target.value);
+              if (error) setError(null);
+            }}
           />
+          <span className="field-hint mono">
+            {candBytes.toLocaleString("en-US")} / {COMPARE_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes
+          </span>
         </div>
       </div>
 
@@ -205,6 +258,8 @@ export function CompareTab() {
       {report && (
         <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <div
+            role="status"
+            aria-live="polite"
             style={{
               display: "flex",
               alignItems: "baseline",
@@ -267,50 +322,52 @@ export function CompareTab() {
           </div>
 
           {pair && (
-            <table className="ledger-table">
-              <thead>
-                <tr>
-                  <th>Channel</th>
-                  <th>Outcome</th>
-                  <th>Matched Regions</th>
-                  <th>Spans (Reference / Candidate)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {modes.map((modeName) => {
-                  const m = pair.modes?.[modeName];
-                  if (!m) return null;
-                  const regions = m.regions ?? [];
-                  return (
-                    <tr key={modeName}>
-                      <td className="mono">{modeName}</td>
-                      <td>
-                        <span
-                          className={
-                            m.outcome.code === "match" ? "chip chip-ok" : "chip chip-neutral"
-                          }
-                        >
-                          {m.outcome.code}
-                        </span>
-                      </td>
-                      <td className="mono tabular">{regions.length}</td>
-                      <td className="mono" style={{ fontSize: "0.76rem" }}>
-                        {regions.length === 0 ? (
-                          <span style={{ color: "var(--tw-text-muted)" }}>No overlapping spans</span>
-                        ) : (
-                          regions.map((rg, idx) => (
-                            <div key={idx} style={{ marginBottom: "0.2rem" }}>
-                              ref [{rg.referenceSpan[0]}..{rg.referenceSpan[1]}] / cand [
-                              {rg.candidateSpan[0]}..{rg.candidateSpan[1]}] ({rg.status})
-                            </div>
-                          ))
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="table-scroll">
+              <table className="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Channel</th>
+                    <th>Outcome</th>
+                    <th>Matched Regions</th>
+                    <th>Spans (Reference / Candidate)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {modes.map((modeName) => {
+                    const m = pair.modes?.[modeName];
+                    if (!m) return null;
+                    const regions = m.regions ?? [];
+                    return (
+                      <tr key={modeName}>
+                        <td className="mono">{modeName}</td>
+                        <td>
+                          <span
+                            className={
+                              m.outcome.code === "match" ? "chip chip-ok" : "chip chip-neutral"
+                            }
+                          >
+                            {m.outcome.code}
+                          </span>
+                        </td>
+                        <td className="mono tabular">{regions.length}</td>
+                        <td className="mono" style={{ fontSize: "0.76rem" }}>
+                          {regions.length === 0 ? (
+                            <span style={{ color: "var(--tw-text-muted)" }}>No overlapping spans</span>
+                          ) : (
+                            regions.map((rg, idx) => (
+                              <div key={idx} style={{ marginBottom: "0.2rem" }}>
+                                ref [{rg.referenceSpan[0]}..{rg.referenceSpan[1]}] / cand [
+                                {rg.candidateSpan[0]}..{rg.candidateSpan[1]}] ({rg.status})
+                              </div>
+                            ))
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
 
           <div className="limits-block">

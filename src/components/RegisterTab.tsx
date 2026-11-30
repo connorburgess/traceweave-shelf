@@ -32,6 +32,9 @@ interface RegisterTabProps {
 const DEFAULT_SAMPLE_TEXT = `A registration record binds exact bytes to a signing key without uploading the work.
 Keep the .bundle.json file beside your artifact so anyone can check it offline.`;
 
+const REGISTER_FILE_LIMIT = 16_777_216; // 16 MiB local browser/WASM registration cap
+const REGISTER_TEXT_LIMIT = 1_048_576; // 1 MiB pasted-text cap (retained on cards in localStorage)
+
 export function RegisterTab({
   activeKey,
   policy,
@@ -98,12 +101,57 @@ export function RegisterTab({
     setError(null);
     setCreatedCard(null);
     const generation = ++fileRead.current;
+    if (typeof file.size === "number") {
+      if (!Number.isSafeInteger(file.size) || file.size < 0) {
+        fileReadPending.current = false;
+        setReadingFile(false);
+        setFileBytes(null);
+        setOriginalFilename("");
+        setSuggestedLabel(null);
+        setError("Selected file has an invalid size; refused before reading.");
+        return;
+      }
+      if (file.size === 0) {
+        fileReadPending.current = false;
+        setReadingFile(false);
+        setFileBytes(null);
+        setOriginalFilename("");
+        setSuggestedLabel(null);
+        setError("Selected file is empty (0 bytes). Choose a non-empty file to register.");
+        return;
+      }
+      if (file.size > REGISTER_FILE_LIMIT) {
+        fileReadPending.current = false;
+        setReadingFile(false);
+        setFileBytes(null);
+        setOriginalFilename("");
+        setSuggestedLabel(null);
+        setError(
+          `Selected file exceeds the ${REGISTER_FILE_LIMIT.toLocaleString("en-US")}-byte local registration limit; refused before reading.`,
+        );
+        return;
+      }
+    }
     fileReadPending.current = true;
     setReadingFile(true);
     setFileBytes(null);
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
       if (generation !== fileRead.current || signingGuard.current) return;
+      if (buf.byteLength === 0) {
+        setOriginalFilename("");
+        setSuggestedLabel(null);
+        setError("Selected file is empty (0 bytes). Choose a non-empty file to register.");
+        return;
+      }
+      if (buf.byteLength > REGISTER_FILE_LIMIT) {
+        setOriginalFilename("");
+        setSuggestedLabel(null);
+        setError(
+          `Selected file exceeds the ${REGISTER_FILE_LIMIT.toLocaleString("en-US")}-byte local registration limit.`,
+        );
+        return;
+      }
       const suggestion = suggestSubjectLabel(file.name);
       setFileBytes(buf);
       setOriginalFilename(file.name);
@@ -126,7 +174,12 @@ export function RegisterTab({
     e.preventDefault();
     if (signingGuard.current) return;
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
+    const dropped = e.dataTransfer.files;
+    if (dropped && dropped.length > 1) {
+      setError("Register accepts one file at a time. Drop a single file.");
+      return;
+    }
+    const file = dropped?.[0];
     if (file) {
       setInputMode("file");
       await handleFileSelected(file);
@@ -190,6 +243,18 @@ export function RegisterTab({
     if (fileReadPending.current) return;
     if (!activeBytes || activeBytes.byteLength === 0) {
       setError("Drop a file or paste text before signing.");
+      return;
+    }
+    if (inputMode === "text" && activeBytes.byteLength > REGISTER_TEXT_LIMIT) {
+      setError(
+        `Pasted text exceeds the ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")}-byte local text limit. Shorten the text or register it as a file.`,
+      );
+      return;
+    }
+    if (inputMode === "file" && activeBytes.byteLength > REGISTER_FILE_LIMIT) {
+      setError(
+        `Selected file exceeds the ${REGISTER_FILE_LIMIT.toLocaleString("en-US")}-byte local registration limit.`,
+      );
       return;
     }
 
@@ -278,8 +343,8 @@ export function RegisterTab({
         sampleArtifactText: inputMode === "text" ? textInput : undefined,
       };
 
-      setCreatedCard(card);
       onCardCreated(card);
+      setCreatedCard(card);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Local signing failed.");
     } finally {
@@ -325,7 +390,16 @@ export function RegisterTab({
       </div>
 
       <div className="workbench-grid">
-        <form className="panel" aria-busy={signing} noValidate onSubmit={handleRegister} onChange={() => setError(null)}>
+        <form
+          className="panel"
+          aria-busy={signing}
+          noValidate
+          onSubmit={handleRegister}
+          onChange={(e) => {
+            if ((e?.target as unknown as { type?: string } | undefined)?.type === "file") return;
+            setError(null);
+          }}
+        >
           <fieldset className="registration-fields" disabled={signing}>
           <div style={{ display: "flex", gap: "0.4rem", marginBottom: "1rem" }}>
             <button
@@ -388,6 +462,7 @@ export function RegisterTab({
                     return;
                   }
                   const f = e.target.files?.[0];
+                  e.target.value = "";
                   if (f) void handleFileSelected(f);
                 }}
               />
@@ -417,7 +492,7 @@ export function RegisterTab({
                     : "Drop any file here, or click to select"}
                 </div>
                 <div className="field-hint" style={{ marginTop: "0.35rem" }}>
-                  Code, prose, images, audio, PDFs, or archives. Hashed locally; zero bytes uploaded.
+                  Code, prose, images, audio, PDFs, or archives (up to {REGISTER_FILE_LIMIT.toLocaleString("en-US")} bytes). Hashed locally; zero bytes uploaded.
                 </div>
               </div>
             </>
@@ -438,7 +513,7 @@ export function RegisterTab({
                 placeholder="Paste exact UTF-8 text to register…"
               />
               <span className="field-hint mono">
-                {activeBytes ? `${activeBytes.byteLength.toLocaleString()} UTF-8 bytes` : "0 bytes"}
+                {activeBytes ? `${activeBytes.byteLength.toLocaleString()} / ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes` : `0 / ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes`}
                 {textInput.includes("\r\n") ? " · CRLF line endings detected" : ""}
               </span>
             </div>

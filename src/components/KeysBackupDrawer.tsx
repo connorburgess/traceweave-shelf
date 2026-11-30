@@ -1,9 +1,25 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  BACKUP_FILE_LIMIT,
+  checkByteLengthAfterRead,
+  checkFileSizeBeforeRead,
+  utf8ByteLength,
+} from "@/lib/input-limits";
 import { exportBackupPayload, parseBackupPayload } from "@/lib/storage";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { CloseIcon, CopyIcon, DownloadIcon } from "./Icons";
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.offsetParent !== null || el === document.activeElement,
+  );
+}
 
 interface KeysBackupDrawerProps {
   open: boolean;
@@ -37,11 +53,59 @@ export function KeysBackupDrawer({
   onImportBackup,
 }: KeysBackupDrawerProps) {
   const [newTrustedInput, setNewTrustedInput] = useState("");
+  const [trustedError, setTrustedError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [creatingKey, setCreatingKey] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusables = getFocusableElements(panelRef.current);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        panelRef.current?.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !panelRef.current?.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !panelRef.current?.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -61,8 +125,24 @@ export function KeysBackupDrawer({
   const handleImportFile = async (file: File) => {
     setImportError(null);
     setImportSuccess(null);
+    const preReadError = checkFileSizeBeforeRead(file, {
+      maxBytes: BACKUP_FILE_LIMIT,
+      label: "Backup file",
+    });
+    if (preReadError) {
+      setImportError(preReadError);
+      return;
+    }
     try {
       const text = await file.text();
+      const postReadError = checkByteLengthAfterRead(utf8ByteLength(text), {
+        maxBytes: BACKUP_FILE_LIMIT,
+        label: "Backup file",
+      });
+      if (postReadError) {
+        setImportError(postReadError);
+        return;
+      }
       const payload = parseBackupPayload(text);
       onImportBackup(payload);
       setImportSuccess(
@@ -75,8 +155,16 @@ export function KeysBackupDrawer({
 
   const handleAddTrusted = (e: React.FormEvent) => {
     e.preventDefault();
+    setTrustedError(null);
     const clean = newTrustedInput.trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(clean)) return;
+    if (!/^[0-9a-f]{64}$/.test(clean)) {
+      setTrustedError("Enter a 64-character hexadecimal SHA-256 public key digest.");
+      return;
+    }
+    if (trustedKeys.includes(clean)) {
+      setTrustedError("This public key digest is already in your trusted list.");
+      return;
+    }
     onAddTrustedKey(clean);
     setNewTrustedInput("");
   };
@@ -86,12 +174,12 @@ export function KeysBackupDrawer({
       className="drawer-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Keys, local storage, and backup"
+      aria-labelledby="keys-drawer-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="drawer-panel">
+      <div className="drawer-panel" ref={panelRef} tabIndex={-1}>
         <div className="drawer-header">
           <div>
             <div
@@ -105,11 +193,20 @@ export function KeysBackupDrawer({
             >
               Local Browser Storage
             </div>
-            <h2 style={{ margin: "0.2rem 0 0", fontSize: "1.15rem", fontWeight: 600 }}>
+            <h2
+              id="keys-drawer-title"
+              style={{ margin: "0.2rem 0 0", fontSize: "1.15rem", fontWeight: 600 }}
+            >
               Keys &amp; Backup
             </h2>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close drawer">
+          <button
+            ref={closeButtonRef}
+            type="button"
+            className="btn btn-sm"
+            onClick={onClose}
+            aria-label="Close drawer"
+          >
             <CloseIcon size={14} />
             Close
           </button>
@@ -148,15 +245,23 @@ export function KeysBackupDrawer({
               style={{ display: "none" }}
               onChange={(e) => {
                 const f = e.target.files?.[0];
+                e.target.value = "";
                 if (f) void handleImportFile(f);
               }}
             />
           </div>
+          <div className="field-hint" style={{ marginTop: 0 }}>
+            Backup imports accept JSON files up to {BACKUP_FILE_LIMIT.toLocaleString("en-US")} bytes.
+          </div>
           {importError && (
-            <div style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>{importError}</div>
+            <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
+              {importError}
+            </div>
           )}
           {importSuccess && (
-            <div style={{ fontSize: "0.8rem", color: "var(--tw-verified)" }}>{importSuccess}</div>
+            <div role="status" aria-live="polite" style={{ fontSize: "0.8rem", color: "var(--tw-verified)" }}>
+              {importSuccess}
+            </div>
           )}
         </section>
 
@@ -240,6 +345,7 @@ export function KeysBackupDrawer({
                   type="button"
                   className="btn btn-sm"
                   style={{ marginTop: "0.45rem" }}
+                  aria-label={`Copy key SHA-256 for ${k.label}`}
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(k.keySha256);
@@ -276,22 +382,38 @@ export function KeysBackupDrawer({
             64-hex public key SHA-256 digests below to trust them under your policy.
           </p>
 
-          <form onSubmit={handleAddTrusted} style={{ display: "flex", gap: "0.4rem" }}>
-            <input
-              type="text"
-              className="input mono"
-              style={{ fontSize: "0.78rem" }}
-              placeholder="64-hex key SHA-256…"
-              value={newTrustedInput}
-              onChange={(e) => setNewTrustedInput(e.target.value)}
-            />
-            <button
-              type="submit"
-              className="btn btn-sm"
-              disabled={!/^[0-9a-fA-F]{64}$/.test(newTrustedInput.trim())}
-            >
-              Add
-            </button>
+          <form onSubmit={handleAddTrusted} noValidate style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+            <label htmlFor="trusted-key-sha" className="field-label" style={{ marginBottom: 0 }}>
+              Third-party trusted key SHA-256 (64 hex)
+            </label>
+            <div style={{ display: "flex", gap: "0.4rem" }}>
+              <input
+                id="trusted-key-sha"
+                type="text"
+                className="input mono"
+                style={{ fontSize: "0.78rem" }}
+                placeholder="64-hex key SHA-256…"
+                aria-invalid={Boolean(trustedError)}
+                aria-describedby={trustedError ? "trusted-key-error" : undefined}
+                value={newTrustedInput}
+                onChange={(e) => {
+                  setNewTrustedInput(e.target.value);
+                  if (trustedError) setTrustedError(null);
+                }}
+              />
+              <button
+                type="submit"
+                className="btn btn-sm"
+                disabled={!newTrustedInput.trim()}
+              >
+                Add
+              </button>
+            </div>
+            {trustedError && (
+              <div id="trusted-key-error" role="alert" className="field-error" style={{ marginTop: 0 }}>
+                {trustedError}
+              </div>
+            )}
           </form>
 
           {trustedKeys.length > 0 && (
@@ -314,6 +436,7 @@ export function KeysBackupDrawer({
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
+                    aria-label={`Remove trusted key ${sha.slice(0, 12)}`}
                     onClick={() => onRemoveTrustedKey(sha)}
                   >
                     Remove

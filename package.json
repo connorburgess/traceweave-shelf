@@ -15,7 +15,8 @@
     "test:report-replay": "node tests/report-replay/check.mjs",
     "test:testing-page": "node tests/testing-page/check.mjs",
     "test:testing-operations": "node tests/testing-page/operations.mjs",
-    "test:web6-core": "node tests/web6-core/check.mjs"
+    "test:web6-core": "node tests/web6-core/check.mjs",
+    "test:a11y-limits": "node tests/a11y-limits/check.mjs"
   },
   "dependencies": {
     "@fontsource/archivo": "5.3.0",

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { generateLocalEd25519Key } from "@/lib/crypto";
 import {
   buildVerifierPolicy,
@@ -33,10 +33,22 @@ import { CoreJobLease } from "@/lib/core-job";
 
 type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare" | "report-replay" | "testing";
 
+const WORKSPACE_TABS: Array<{ id: TabId; label: string }> = [
+  { id: "shelf", label: "Shelf" },
+  { id: "register", label: "Register" },
+  { id: "verify", label: "Verify registration" },
+  { id: "fingerprint", label: "Fingerprint" },
+  { id: "compare", label: "Compare" },
+  { id: "catalogue-compare", label: "Catalogue comparison" },
+  { id: "report-replay", label: "Replay report" },
+  { id: "testing", label: "Testing page" },
+];
+
 export function ShelfApp() {
   const [coreLease]=useState(()=>new CoreJobLease());
   const [activeTab, updateActiveTab] = useState<TabId>("shelf");
   const setActiveTab=(tab:TabId)=>{if(tab!==activeTab)coreLease.cancelActive();updateActiveTab(tab);};
+  const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -129,14 +141,14 @@ export function ShelfApp() {
 
   const handleCardCreated = (card: ShelfCard) => {
     const next = [card, ...cards];
-    setCards(next);
     saveStoredCards(next);
+    setCards(next);
   };
 
   const handleDeleteCard = (card: ShelfCard) => {
     const next = cards.filter((c) => c.id !== card.id);
-    setCards(next);
     saveStoredCards(next);
+    setCards(next);
   };
 
   const handleVerifyCard = (card: ShelfCard) => {
@@ -146,125 +158,172 @@ export function ShelfApp() {
   };
 
   const handleImportBackup = (payload: ShelfBackupPayload) => {
+    // Persist before updating state; roll back stored keys if card storage overflows quota.
+    const prevKeys = keys;
+    const prevCards = cards;
+    const prevTrusted = trustedKeys;
+    const prevLookback = lookbackDays;
+    try {
+      saveStoredKeys(payload.keys);
+      saveStoredCards(payload.cards);
+      saveTrustedKeys(payload.trustedKeys);
+      saveLookbackDays(payload.compromiseLookbackDays);
+    } catch (err) {
+      try {
+        saveStoredKeys(prevKeys);
+        saveStoredCards(prevCards);
+        saveTrustedKeys(prevTrusted);
+        saveLookbackDays(prevLookback);
+      } catch {
+        // best-effort rollback
+      }
+      throw err;
+    }
     setKeys(payload.keys);
     setCards(payload.cards);
     setTrustedKeys(payload.trustedKeys);
     setLookbackDays(payload.compromiseLookbackDays);
-    saveStoredKeys(payload.keys);
-    saveStoredCards(payload.cards);
-    saveTrustedKeys(payload.trustedKeys);
-    saveLookbackDays(payload.compromiseLookbackDays);
+  };
+
+  useEffect(() => {
+    tabRefs.current[activeTab]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeTab]);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight") nextIndex = (index + 1) % WORKSPACE_TABS.length;
+    else if (e.key === "ArrowLeft") nextIndex = (index - 1 + WORKSPACE_TABS.length) % WORKSPACE_TABS.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = WORKSPACE_TABS.length - 1;
+    if (nextIndex === null) return;
+    e.preventDefault();
+    const nextTab = WORKSPACE_TABS[nextIndex];
+    setActiveTab(nextTab.id);
+    window.scrollTo(0, 0);
+    const el = tabRefs.current[nextTab.id];
+    el?.focus();
+    el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   };
 
   return (
     <div className="shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <header className="site-header">
         <div className="container header-inner">
-          <div className="brand-group">
-            <a
-              href="#shelf"
-              className="brand-title"
-              onClick={(e) => {
-                e.preventDefault();
-                setActiveTab("shelf");
-                window.scrollTo(0, 0);
-              }}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/brand/mark.svg"
-                alt="Traceweave mark"
-                className="brand-mark-light"
-                width={24}
-                height={24}
-              />
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/brand/mark-dark.svg"
-                alt=""
-                aria-hidden="true"
-                className="brand-mark-dark"
-                width={24}
-                height={24}
-              />
-              <span>Traceweave Shelf</span>
-            </a>
-            <span className="brand-sub">shelf.traceweave.org</span>
-          </div>
-
-          <nav className="nav-tabs" role="tablist" aria-label="Workspace sections">
-            {(
-              [
-                { id: "shelf", label: "Shelf", count: cards.length },
-                { id: "register", label: "Register" },
-                { id: "verify", label: "Verify registration" },
-                { id: "fingerprint", label: "Fingerprint" },
-                { id: "compare", label: "Compare" },
-                { id: "catalogue-compare", label: "Catalogue comparison" },
-                { id: "report-replay", label: "Replay report" },
-                { id: "testing", label: "Testing page" },
-              ] as Array<{ id: TabId; label: string; count?: number }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                className="nav-tab"
-                onClick={() => {
-                  setActiveTab(tab.id);
+          <div className="header-top">
+            <div className="brand-group">
+              <a
+                href="#shelf"
+                className="brand-title"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setActiveTab("shelf");
                   window.scrollTo(0, 0);
                 }}
               >
-                <span>{tab.label}</span>
-                {tab.count !== undefined && tab.count > 0 && (
-                  <span className="tab-count">{tab.count}</span>
-                )}
-              </button>
-            ))}
-          </nav>
-
-          <div className="header-actions">
-            <div className="ext-links">
-              <a
-                href="https://traceweave.org"
-                target="_blank"
-                rel="noreferrer"
-                className="ext-link"
-              >
-                traceweave.org
-                <ArrowUpRightIcon size={12} />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/brand/mark.svg"
+                  alt="Traceweave mark"
+                  className="brand-mark-light"
+                  width={24}
+                  height={24}
+                />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/brand/mark-dark.svg"
+                  alt=""
+                  aria-hidden="true"
+                  className="brand-mark-dark"
+                  width={24}
+                  height={24}
+                />
+                <span>Traceweave Shelf</span>
               </a>
-              <a
-                href="https://docs.traceweave.org"
-                target="_blank"
-                rel="noreferrer"
-                className="ext-link"
-              >
-                docs
-                <ArrowUpRightIcon size={12} />
-              </a>
+              <span className="brand-sub">shelf.traceweave.org</span>
             </div>
 
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setDrawerOpen(true)}
-            >
-              <KeyIcon size={14} />
-              Keys &amp; Backup
-            </button>
+            <div className="header-actions">
+              <div className="ext-links">
+                <a
+                  href="https://traceweave.org"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="ext-link"
+                >
+                  traceweave.org
+                  <ArrowUpRightIcon size={12} />
+                </a>
+                <a
+                  href="https://docs.traceweave.org"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="ext-link"
+                >
+                  docs
+                  <ArrowUpRightIcon size={12} />
+                </a>
+              </div>
 
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={toggleTheme}
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-              title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-            >
-              <ThemeIcon dark={theme === "dark"} size={14} />
-            </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-haspopup="dialog"
+                aria-expanded={drawerOpen}
+                onClick={() => setDrawerOpen(true)}
+              >
+                <KeyIcon size={14} />
+                Keys &amp; Backup
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={toggleTheme}
+                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+                title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+              >
+                <ThemeIcon dark={theme === "dark"} size={14} />
+              </button>
+            </div>
           </div>
+
+          <nav className="nav-tabs-wrap" aria-label="Workspace sections">
+            <div className="nav-tabs" role="tablist" aria-label="Workspace sections">
+              {WORKSPACE_TABS.map((tab, index) => {
+                const count = tab.id === "shelf" ? cards.length : undefined;
+                const selected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(el) => {
+                      tabRefs.current[tab.id] = el;
+                    }}
+                    id={`tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={`panel-${tab.id}`}
+                    tabIndex={selected ? 0 : -1}
+                    className="nav-tab"
+                    onKeyDown={(e) => handleTabKeyDown(e, index)}
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    <span>{tab.label}</span>
+                    {count !== undefined && count > 0 && (
+                      <span className="tab-count">{count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
         </div>
       </header>
 
@@ -280,8 +339,13 @@ export function ShelfApp() {
         </div>
       </div>
 
-      <main className="main-content">
-        <div className="container">
+      <main id="main-content" tabIndex={-1} className="main-content">
+        <div
+          id={`panel-${activeTab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${activeTab}`}
+          className="container"
+        >
           {activeTab === "shelf" && (
             <ShelfTab
               cards={cards}

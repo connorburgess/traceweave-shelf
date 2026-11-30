@@ -1,6 +1,13 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import {
+  BUNDLE_JSON_LIMIT,
+  checkByteLengthAfterRead,
+  checkFileSizeBeforeRead,
+  utf8ByteLength,
+  VERIFY_ARTIFACT_LIMIT,
+} from "@/lib/input-limits";
 import type { ShelfCard, VerificationResultJson, VerifierPolicy } from "@/lib/types";
 import { explainVerificationError, summarizeVerification } from "@/lib/verification-summary";
 import { runOfflineVerify } from "@/lib/wasm";
@@ -36,6 +43,7 @@ export function VerifyTab({
   const [allowSimulated, setAllowSimulated] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [inputError, setInputError] = useState<string | null>(null);
   const [checkedResult, setResult] = useState<{
     twRef: string;
     verification: VerificationResultJson;
@@ -54,13 +62,88 @@ export function VerifyTab({
   const bundleInputRef = useRef<HTMLInputElement | null>(null);
   const artifactInputRef = useRef<HTMLInputElement | null>(null);
 
+  const handleBundleFileSelected = async (file: File) => {
+    setError(null);
+    setInputError(null);
+    const preReadError = checkFileSizeBeforeRead(file, {
+      maxBytes: BUNDLE_JSON_LIMIT,
+      label: "Registration bundle file",
+    });
+    if (preReadError) {
+      setInputError(preReadError);
+      return;
+    }
+    try {
+      const text = await file.text();
+      const postReadError = checkByteLengthAfterRead(utf8ByteLength(text), {
+        maxBytes: BUNDLE_JSON_LIMIT,
+        label: "Registration bundle file",
+      });
+      if (postReadError) {
+        setInputError(postReadError);
+        return;
+      }
+      setBundleName(file.name);
+      setBundleJson(text);
+    } catch {
+      setInputError("Could not read this registration bundle file. Select it again.");
+    }
+  };
+
+  const handleArtifactFileSelected = async (file: File) => {
+    setError(null);
+    setInputError(null);
+    const preReadError = checkFileSizeBeforeRead(file, {
+      maxBytes: VERIFY_ARTIFACT_LIMIT,
+      label: "Original file",
+    });
+    if (preReadError) {
+      setArtifactBytes(null);
+      setArtifactName("");
+      setInputError(preReadError);
+      return;
+    }
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const postReadError = checkByteLengthAfterRead(buf.byteLength, {
+        maxBytes: VERIFY_ARTIFACT_LIMIT,
+        label: "Original file",
+      });
+      if (postReadError) {
+        setArtifactBytes(null);
+        setArtifactName("");
+        setInputError(postReadError);
+        return;
+      }
+      setArtifactName(file.name);
+      setArtifactBytes(buf);
+    } catch {
+      setArtifactBytes(null);
+      setArtifactName("");
+      setInputError("Could not read this original file. Select it again.");
+    }
+  };
+
   const executeVerify = async (
     nextBundleJson: string,
     nextArtifactBytes: Uint8Array | null,
     nextAllowSim: boolean,
   ) => {
+    setInputError(null);
     if (!nextBundleJson.trim()) {
-      setError("Load or paste a .bundle.json file to verify.");
+      setInputError("Load or paste a .bundle.json file to verify.");
+      return;
+    }
+    if (utf8ByteLength(nextBundleJson) > BUNDLE_JSON_LIMIT) {
+      setInputError(
+        `Registration bundle exceeds the ${BUNDLE_JSON_LIMIT.toLocaleString("en-US")}-byte limit.`,
+      );
+      return;
+    }
+    if (nextArtifactBytes && nextArtifactBytes.byteLength > VERIFY_ARTIFACT_LIMIT) {
+      setInputError(
+        `Original file exceeds the ${VERIFY_ARTIFACT_LIMIT.toLocaleString("en-US")}-byte limit.`,
+      );
       return;
     }
     setError(null);
@@ -110,6 +193,7 @@ export function VerifyTab({
   }, [preloadedCard, policy, preloadedBytes]);
 
   const handleLoadCard = (card: ShelfCard) => {
+    setInputError(null);
     const json = JSON.stringify(card.bundle, null, 2);
     const bytes = card.sampleArtifactText
       ? new TextEncoder().encode(card.sampleArtifactText)
@@ -167,7 +251,15 @@ export function VerifyTab({
       )}
 
       <div className="workbench-grid">
-        <div className="panel" onChange={() => setError(null)} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+        <div
+          className="panel"
+          onChange={(e) => {
+            if (e.target instanceof HTMLInputElement && e.target.type === "file") return;
+            setError(null);
+            setInputError(null);
+          }}
+          style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+        >
           <div>
             <div className="field-label">1. Registration bundle (.bundle.json)</div>
             <input
@@ -175,24 +267,23 @@ export function VerifyTab({
               type="file"
               accept=".json,application/json"
               style={{ display: "none" }}
-              onChange={async (e) => {
+              onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) {
-                  setBundleName(f.name);
-                  setBundleJson(await f.text());
-                }
+                e.target.value = "";
+                if (f) void handleBundleFileSelected(f);
               }}
             />
             <div
               className="dropzone"
               onDragOver={(e) => e.preventDefault()}
-              onDrop={async (e) => {
+              onDrop={(e) => {
                 e.preventDefault();
-                const f = e.dataTransfer.files?.[0];
-                if (f) {
-                  setBundleName(f.name);
-                  setBundleJson(await f.text());
+                if (e.dataTransfer.files.length > 1) {
+                  setInputError("Drop a single .bundle.json file to verify.");
+                  return;
                 }
+                const f = e.dataTransfer.files?.[0];
+                if (f) void handleBundleFileSelected(f);
               }}
               onClick={() => bundleInputRef.current?.click()}
               role="button"
@@ -204,11 +295,11 @@ export function VerifyTab({
                 }
               }}
             >
-              <div style={{ fontWeight: 500, fontSize: "0.9rem" }}>
+              <div style={{ fontWeight: 500, fontSize: "0.9rem", overflowWrap: "anywhere" }}>
                 {bundleName || "Drop .bundle.json here, or click to select"}
               </div>
               <div className="field-hint">
-                Or paste raw bundle JSON below.
+                Or paste raw bundle JSON below (up to {BUNDLE_JSON_LIMIT.toLocaleString("en-US")} bytes).
               </div>
             </div>
 
@@ -228,25 +319,24 @@ export function VerifyTab({
               ref={artifactInputRef}
               type="file"
               style={{ display: "none" }}
-              onChange={async (e) => {
+              onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) {
-                  setArtifactName(f.name);
-                  setArtifactBytes(new Uint8Array(await f.arrayBuffer()));
-                }
+                e.target.value = "";
+                if (f) void handleArtifactFileSelected(f);
               }}
             />
             <div
               className="dropzone"
               style={{ padding: "0.9rem" }}
               onDragOver={(e) => e.preventDefault()}
-              onDrop={async (e) => {
+              onDrop={(e) => {
                 e.preventDefault();
-                const f = e.dataTransfer.files?.[0];
-                if (f) {
-                  setArtifactName(f.name);
-                  setArtifactBytes(new Uint8Array(await f.arrayBuffer()));
+                if (e.dataTransfer.files.length > 1) {
+                  setInputError("Drop a single original file for byte checking.");
+                  return;
                 }
+                const f = e.dataTransfer.files?.[0];
+                if (f) void handleArtifactFileSelected(f);
               }}
               onClick={() => artifactInputRef.current?.click()}
               role="button"
@@ -258,10 +348,10 @@ export function VerifyTab({
                 }
               }}
             >
-              <div style={{ fontSize: "0.86rem", fontWeight: 500 }}>
+              <div style={{ fontSize: "0.86rem", fontWeight: 500, overflowWrap: "anywhere" }}>
                 {artifactBytes
                   ? `${artifactName} (${artifactBytes.byteLength.toLocaleString()} bytes)`
-                  : "Add the original file to check its bytes (optional)"}
+                  : `Add the original file to check its bytes (optional, up to ${VERIFY_ARTIFACT_LIMIT.toLocaleString("en-US")} bytes)`}
               </div>
             </div>
             {artifactBytes && (
@@ -297,6 +387,27 @@ export function VerifyTab({
             Allow simulated time fixtures (testing only; not external time proof)
           </label>
 
+          {inputError && (
+            <div
+              role="alert"
+              style={{
+                padding: "0.65rem 0.85rem",
+                border: "1px solid var(--tw-mismatch)",
+                borderRadius: "var(--tw-radius-md)",
+                background: "var(--tw-mismatch-bg)",
+                color: "var(--tw-mismatch)",
+                fontSize: "0.84rem",
+              }}
+            >
+              <div className="error-feedback">
+                <span>{inputError}</span>
+                <button type="button" className="btn btn-sm" onClick={() => setInputError(null)}>
+                  Dismiss error
+                </button>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -319,6 +430,7 @@ export function VerifyTab({
               alignItems: "center",
               justifyContent: "space-between",
               gap: "0.75rem",
+              flexWrap: "wrap",
               paddingTop: "0.75rem",
               borderTop: "1px solid var(--tw-border)",
             }}

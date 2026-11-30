@@ -17,7 +17,7 @@
 .digest { overflow-wrap: anywhere; font-family: var(--tw-font-mono); font-size: .8rem; }
 @media(max-width: 760px) { .editors { grid-template-columns: minmax(0,1fr); } .source { min-height: 14rem; } .ledger th, .ledger td { padding: .5rem; } }
 @media(max-width: 760px) {
-  .ledger table, .ledger tbody { display: block; }
+  .ledger table, .ledger tbody, .ledger caption { display: block; width: 100%; }
   .ledger thead { display: none; }
   .ledger tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); padding: .5rem 0; border-bottom: 1px solid var(--tw-border); }
   .ledger td { min-width: 0; overflow-wrap: anywhere; border: 0; }
