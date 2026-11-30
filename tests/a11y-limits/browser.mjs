@@ -257,7 +257,15 @@ try {
   await key('Tab');
   assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Close drawer');
 
-  // Trusted key validation feedback & valid add/remove
+  // Changing #lookback-days updates parent state; focus must stay on #lookback-days (not yank to Close drawer)
+  await evaluate(`document.querySelector('#lookback-days').focus()`);
+  await setInputValue('#lookback-days', '45');
+  await delay(100);
+  assert.equal(await evaluate(`document.querySelector('#lookback-days').value`), '45');
+  assert.equal(await evaluate(`document.activeElement.id`), 'lookback-days');
+
+  // Trusted key validation feedback & valid add/remove without focus yank
+  await evaluate(`document.querySelector('#trusted-key-sha').focus()`);
   await setInputValue('#trusted-key-sha', 'not-valid-hex');
   await evaluate(`document.querySelector('#trusted-key-sha').form.requestSubmit()`);
   await wait(`!!document.querySelector('#trusted-key-error')`);
@@ -265,6 +273,7 @@ try {
   await setInputValue('#trusted-key-sha', validSha);
   await evaluate(`document.querySelector('#trusted-key-sha').form.requestSubmit()`);
   await wait(`document.body.innerText.includes(${JSON.stringify(validSha)})`);
+  assert.equal(await evaluate(`document.activeElement.id`), 'trusted-key-sha');
   await evaluate(`document.querySelector('[aria-label^="Remove trusted key"]').click()`);
   await wait(`!document.body.innerText.includes(${JSON.stringify(validSha)})`);
 
@@ -444,6 +453,7 @@ try {
       skipLinkFocusedFirst: true,
       tablistRovingAndArrows: true,
       drawerInitialFocusTrapEscapeRestore: true,
+      drawerFocusStableOnStateUpdates: true,
       summaryFocusRing: summaryRing,
     },
     inputLimits: {

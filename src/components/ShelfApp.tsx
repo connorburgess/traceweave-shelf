@@ -107,14 +107,18 @@ export function ShelfApp() {
     return res.activeKey;
   }, [keys]);
 
+  const handleCloseDrawer = useCallback(() => {
+    setDrawerOpen(false);
+  }, []);
+
   const handleGenerateNewKey = async () => {
     const retired = keys.map((k) =>
       k.status === "active" ? { ...k, status: "retired" as const } : k,
     );
     const fresh = await generateLocalEd25519Key(`Device key ${retired.length + 1}`);
     const next = [fresh, ...retired];
-    setKeys(next);
     saveStoredKeys(next);
+    setKeys(next);
   };
 
   const handleLoadSamples = async () => {
@@ -126,8 +130,8 @@ export function ShelfApp() {
       const samples = await generateSampleShelfCards(key, nextPolicy);
       const withoutOldSamples = cards.filter((c) => !c.isSample);
       const merged = [...withoutOldSamples, ...samples];
-      setCards(merged);
       saveStoredCards(merged);
+      setCards(merged);
     } finally {
       setLoadingSamples(false);
     }
@@ -135,8 +139,8 @@ export function ShelfApp() {
 
   const handleClearSamples = () => {
     const next = cards.filter((c) => !c.isSample);
-    setCards(next);
     saveStoredCards(next);
+    setCards(next);
   };
 
   const handleCardCreated = (card: ShelfCard) => {
@@ -419,7 +423,7 @@ export function ShelfApp() {
 
       <KeysBackupDrawer
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        onClose={handleCloseDrawer}
         keys={keys}
         cards={cards}
         trustedKeys={trustedKeys}
@@ -428,21 +432,21 @@ export function ShelfApp() {
         onGenerateNewKey={handleGenerateNewKey}
         onAddTrustedKey={(sha) => {
           const next = Array.from(new Set([...trustedKeys, sha]));
-          setTrustedKeys(next);
           saveTrustedKeys(next);
+          setTrustedKeys(next);
         }}
         onRemoveTrustedKey={(sha) => {
           const next = trustedKeys.filter((k) => k !== sha);
-          setTrustedKeys(next);
           saveTrustedKeys(next);
+          setTrustedKeys(next);
         }}
         onChangeLookbackDays={(days) => {
-          setLookbackDays(days);
           saveLookbackDays(days);
+          setLookbackDays(days);
         }}
         onBackupExported={(iso) => {
-          setLastBackupAt(iso);
           saveLastBackupAt(iso);
+          setLastBackupAt(iso);
         }}
         onImportBackup={handleImportBackup}
       />

@@ -54,6 +54,7 @@ export function KeysBackupDrawer({
 }: KeysBackupDrawerProps) {
   const [newTrustedInput, setNewTrustedInput] = useState("");
   const [trustedError, setTrustedError] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
@@ -62,6 +63,11 @@ export function KeysBackupDrawer({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -72,7 +78,7 @@ export function KeysBackupDrawer({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -105,11 +111,12 @@ export function KeysBackupDrawer({
         prev.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   const handleExportBackup = () => {
+    setImportError(null);
     const payload = exportBackupPayload(keys, cards, trustedKeys, lookbackDays);
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -119,7 +126,13 @@ export function KeysBackupDrawer({
     a.download = `traceweave-shelf-backup-${dateStamp}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    onBackupExported(payload.exportedAt);
+    try {
+      onBackupExported(payload.exportedAt);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : "Backup exported, but could not record backup timestamp.",
+      );
+    }
   };
 
   const handleImportFile = async (file: File) => {
@@ -165,8 +178,12 @@ export function KeysBackupDrawer({
       setTrustedError("This public key digest is already in your trusted list.");
       return;
     }
-    onAddTrustedKey(clean);
-    setNewTrustedInput("");
+    try {
+      onAddTrustedKey(clean);
+      setNewTrustedInput("");
+    } catch (err) {
+      setTrustedError(err instanceof Error ? err.message : "Could not save trusted key.");
+    }
   };
 
   return (
@@ -291,9 +308,14 @@ export function KeysBackupDrawer({
               className="btn btn-sm"
               disabled={creatingKey}
               onClick={async () => {
+                setKeyError(null);
                 setCreatingKey(true);
                 try {
                   await onGenerateNewKey();
+                } catch (err) {
+                  setKeyError(
+                    err instanceof Error ? err.message : "Could not generate or save local key.",
+                  );
                 } finally {
                   setCreatingKey(false);
                 }
@@ -302,6 +324,11 @@ export function KeysBackupDrawer({
               {creatingKey ? "Generating…" : keys.length === 0 ? "Generate key" : "Rotate key"}
             </button>
           </div>
+          {keyError && (
+            <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
+              {keyError}
+            </div>
+          )}
 
           {keys.length === 0 ? (
             <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--tw-text-muted)" }}>
@@ -437,7 +464,16 @@ export function KeysBackupDrawer({
                     type="button"
                     className="btn btn-sm btn-ghost"
                     aria-label={`Remove trusted key ${sha.slice(0, 12)}`}
-                    onClick={() => onRemoveTrustedKey(sha)}
+                    onClick={() => {
+                      setTrustedError(null);
+                      try {
+                        onRemoveTrustedKey(sha);
+                      } catch (err) {
+                        setTrustedError(
+                          err instanceof Error ? err.message : "Could not update trusted keys.",
+                        );
+                      }
+                    }}
                   >
                     Remove
                   </button>
@@ -458,7 +494,17 @@ export function KeysBackupDrawer({
               className="input mono"
               style={{ width: "120px" }}
               value={lookbackDays}
-              onChange={(e) => onChangeLookbackDays(Math.max(0, Math.min(365, Number(e.target.value) || 0)))}
+              onChange={(e) => {
+                setTrustedError(null);
+                const nextDays = Math.max(0, Math.min(365, Number(e.target.value) || 0));
+                try {
+                  onChangeLookbackDays(nextDays);
+                } catch (err) {
+                  setTrustedError(
+                    err instanceof Error ? err.message : "Could not save look-back window.",
+                  );
+                }
+              }}
             />
           </div>
         </section>
