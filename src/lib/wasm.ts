@@ -332,28 +332,42 @@ export async function getTraceweaveWasm(): Promise<TraceweaveWasmInstance> {
   return wasmPromise;
 }
 
-export async function runOfflineCompare(
-  profileId: CompareProfileId,
-  referenceName: string,
-  referenceText: string,
-  candidateName: string,
-  candidateText: string,
-): Promise<{
+export interface OfflineCompareInput {
+  profileId: CompareProfileId;
+  referenceName: string;
+  referenceText: string;
+  candidateName: string;
+  candidateText: string;
+}
+export interface OfflineCompareOutput {
   body: CompareBodyJson;
   bodySha256: string;
   referenceCatalogueSha256: string;
   candidateCatalogueSha256: string;
   extractionConfigSha256: string;
-}> {
-  const tw = await getTraceweaveWasm();
-  const extractCfg = getExtractionConfigJson(profileId);
-  const compareCfg = getComparisonConfigJson(profileId);
+}
+export interface OfflineVerifyInput {
+  bundleJson: string;
+  policyJson: string;
+  artifactBytes?: Uint8Array | null;
+  allowSimulated?: boolean;
+}
+export interface OfflineVerifyOutput {
+  twRef: string;
+  verification: VerificationResultJson;
+  renderedText: string;
+}
+
+/** Pasted-text comparison on a loaded engine; shared by the main-thread wrapper and the worker. */
+export function compareTexts(tw: TraceweaveWasmInstance, input: OfflineCompareInput): OfflineCompareOutput {
+  const extractCfg = getExtractionConfigJson(input.profileId);
+  const compareCfg = getComparisonConfigJson(input.profileId);
 
   const refCat = tw.buildCatalogueFromSources(extractCfg, [
-    { id: referenceName || "reference", bytes: referenceText },
+    { id: input.referenceName || "reference", bytes: input.referenceText },
   ]);
   const candCat = tw.buildCatalogueFromSources(extractCfg, [
-    { id: candidateName || "candidate", bytes: candidateText },
+    { id: input.candidateName || "candidate", bytes: input.candidateText },
   ]);
   const bodyBytes = tw.compare(compareCfg, refCat, candCat);
   const bodySha256 = tw.sha256Hex(bodyBytes);
@@ -369,17 +383,8 @@ export async function runOfflineCompare(
   };
 }
 
-export async function runOfflineVerify(params: {
-  bundleJson: string;
-  policyJson: string;
-  artifactBytes?: Uint8Array | null;
-  allowSimulated?: boolean;
-}): Promise<{
-  twRef: string;
-  verification: VerificationResultJson;
-  renderedText: string;
-}> {
-  const tw = await getTraceweaveWasm();
+/** Registration verification on a loaded engine; shared by the main-thread wrapper and the worker. */
+export function verifyBundle(tw: TraceweaveWasmInstance, params: OfflineVerifyInput): OfflineVerifyOutput {
   const twRef = tw.twRef({ bundleJson: params.bundleJson });
 
   const req: Record<string, unknown> = {
@@ -399,4 +404,22 @@ export async function runOfflineVerify(params: {
   const renderedText = tw.renderRegistration(req);
 
   return { twRef, verification, renderedText };
+}
+
+// Main-thread path, kept for Register and sample cards. Compare and Verify run
+// compareTexts/verifyBundle in workers under the shared job lease.
+export async function runOfflineCompare(
+  profileId: CompareProfileId,
+  referenceName: string,
+  referenceText: string,
+  candidateName: string,
+  candidateText: string,
+): Promise<OfflineCompareOutput> {
+  const tw = await getTraceweaveWasm();
+  return compareTexts(tw, { profileId, referenceName, referenceText, candidateName, candidateText });
+}
+
+export async function runOfflineVerify(params: OfflineVerifyInput): Promise<OfflineVerifyOutput> {
+  const tw = await getTraceweaveWasm();
+  return verifyBundle(tw, params);
 }

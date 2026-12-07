@@ -1,0 +1,26 @@
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Byte-identity tests read earlier revisions with git show.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:legacy-workers
+      - run: npm run test:web6-core
+      - run: node tests/web6-core/review-regressions.mjs
+      - run: node tests/register-verify/check.mjs

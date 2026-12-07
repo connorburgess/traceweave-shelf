@@ -10,7 +10,9 @@ import {
 } from "@/lib/input-limits";
 import type { ShelfCard, VerificationResultJson, VerifierPolicy } from "@/lib/types";
 import { explainVerificationError, summarizeVerification } from "@/lib/verification-summary";
-import { runOfflineVerify } from "@/lib/wasm";
+import type { OfflineVerifyInput, OfflineVerifyOutput } from "@/lib/wasm";
+import type { CoreJobLease } from "@/lib/core-job";
+import { useCoreJob } from "@/lib/use-core-job";
 import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";
 
@@ -18,12 +20,14 @@ interface VerifyTabProps {
   cards: ShelfCard[];
   policy: VerifierPolicy;
   preloadedCard: ShelfCard | null;
+  lease: CoreJobLease;
 }
 
 export function VerifyTab({
   cards,
   policy,
   preloadedCard,
+  lease,
 }: VerifyTabProps) {
   const [bundleJson, setBundleJson] = useState(() =>
     preloadedCard ? JSON.stringify(preloadedCard.bundle, null, 2) : "",
@@ -41,7 +45,9 @@ export function VerifyTab({
     preloadedCard?.sampleArtifactText ? preloadedCard.subjectName : "",
   );
   const [allowSimulated, setAllowSimulated] = useState(false);
-  const [running, setRunning] = useState(false);
+  // The verifier runs in a worker under the app's job lease: one job at a time,
+  // Cancel, stale results ignored, and cancelled on tab change or unmount.
+  const { busy: running, invalidate, run } = useCoreJob(lease, "");
   const [error, setError] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [checkedResult, setResult] = useState<{
@@ -124,11 +130,34 @@ export function VerifyTab({
     }
   };
 
-  const executeVerify = async (
+  const startVerify = (
+    nextBundleJson: string,
+    nextArtifactBytes: Uint8Array | null,
+    nextAllowSim: boolean,
+    checkedPolicy: VerifierPolicy,
+    onResult: (out: OfflineVerifyOutput) => void,
+    onError: (message: string) => void,
+  ) => {
+    const input: OfflineVerifyInput = {
+      bundleJson: nextBundleJson,
+      policyJson: JSON.stringify(checkedPolicy),
+      artifactBytes: nextArtifactBytes,
+      allowSimulated: nextAllowSim,
+    };
+    run<OfflineVerifyOutput>(
+      () => new Worker(new URL("../workers/verify.worker.ts", import.meta.url), { type: "module" }),
+      { ...input },
+      onResult,
+      onError,
+    );
+  };
+
+  const executeVerify = (
     nextBundleJson: string,
     nextArtifactBytes: Uint8Array | null,
     nextAllowSim: boolean,
   ) => {
+    if (running) return;
     setInputError(null);
     if (!nextBundleJson.trim()) {
       setInputError("Load or paste a .bundle.json file to verify.");
@@ -148,21 +177,18 @@ export function VerifyTab({
     }
     setError(null);
     setResult(null);
-    setRunning(true);
-    try {
-      const out = await runOfflineVerify({
-        bundleJson: nextBundleJson,
-        policyJson: JSON.stringify(policy),
-        artifactBytes: nextArtifactBytes,
-        allowSimulated: nextAllowSim,
-      });
-      setResult({...out, checkedBundle: nextBundleJson, checkedArtifact: nextArtifactBytes, checkedSimulated: nextAllowSim, checkedPolicy: policy});
-    } catch (err) {
-      setResult(null);
-      setError(err instanceof Error ? err.message : "Verification failed.");
-    } finally {
-      setRunning(false);
-    }
+    const checkedPolicy = policy;
+    startVerify(
+      nextBundleJson,
+      nextArtifactBytes,
+      nextAllowSim,
+      checkedPolicy,
+      (out) => setResult({...out, checkedBundle: nextBundleJson, checkedArtifact: nextArtifactBytes, checkedSimulated: nextAllowSim, checkedPolicy}),
+      (message) => {
+        setResult(null);
+        setError(message);
+      },
+    );
   };
 
   useEffect(() => {
@@ -170,29 +196,34 @@ export function VerifyTab({
     let cancelled = false;
     const json = JSON.stringify(preloadedCard.bundle, null, 2);
     const bytes = preloadedBytes;
-    runOfflineVerify({
-      bundleJson: json,
-      policyJson: JSON.stringify(policy),
-      artifactBytes: bytes,
-      allowSimulated: false,
-    })
-      .then((out) => {
-        if (!cancelled) {
-          setResult({...out, checkedBundle: json, checkedArtifact: bytes, checkedSimulated: false, checkedPolicy: policy});
+    const checkedPolicy = policy;
+    // Start after the effect returns. Any job still running was checked against an
+    // earlier policy and its result would not be shown, so it is cancelled first.
+    // run and invalidate only touch refs, the lease and state setters, so this
+    // render's copies stay valid.
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      invalidate();
+      startVerify(
+        json,
+        bytes,
+        false,
+        checkedPolicy,
+        (out) => {
+          setResult({...out, checkedBundle: json, checkedArtifact: bytes, checkedSimulated: false, checkedPolicy});
           setError(null);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Verification failed.");
-        }
-      });
+        },
+        (message) => setError(message),
+      );
+    });
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preloadedCard, policy, preloadedBytes]);
 
   const handleLoadCard = (card: ShelfCard) => {
+    if (running) return;
     setInputError(null);
     const json = JSON.stringify(card.bundle, null, 2);
     const bytes = card.sampleArtifactText
@@ -202,7 +233,7 @@ export function VerifyTab({
     setBundleName(`${card.twRef}.bundle.json`);
     setArtifactBytes(bytes);
     setArtifactName(bytes ? card.subjectName : "");
-    void executeVerify(json, bytes, allowSimulated);
+    executeVerify(json, bytes, allowSimulated);
   };
 
   const summary = result ? summarizeVerification(result.verification) : null;
@@ -242,6 +273,7 @@ export function VerifyTab({
               key={c.id}
               type="button"
               className="btn btn-sm"
+              disabled={running}
               onClick={() => handleLoadCard(c)}
             >
               {c.subjectName}
@@ -438,15 +470,20 @@ export function VerifyTab({
             <span className="mono" style={{ fontSize: "0.74rem", color: "var(--tw-text-muted)" }}>
               Trusted keys in policy: {policy.trustedKeys.length}
             </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={running || !bundleJson.trim()}
-              onClick={() => void executeVerify(bundleJson, artifactBytes, allowSimulated)}
-            >
-              {running ? "Verifying registration…" : "Verify registration bundle"}
-              <ArrowUpRightIcon size={14} />
-            </button>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={running || !bundleJson.trim()}
+                onClick={() => executeVerify(bundleJson, artifactBytes, allowSimulated)}
+              >
+                {running ? "Verifying registration…" : "Verify registration bundle"}
+                <ArrowUpRightIcon size={14} />
+              </button>
+              <button type="button" className="btn" disabled={!running} onClick={invalidate}>
+                Cancel verification
+              </button>
+            </div>
           </div>
         </div>
 
