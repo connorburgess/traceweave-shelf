@@ -9,12 +9,21 @@ import {
   VERIFY_ARTIFACT_LIMIT,
 } from "@/lib/input-limits";
 import type { ShelfCard, VerificationResultJson, VerifierPolicy } from "@/lib/types";
-import { explainVerificationError, summarizeVerification } from "@/lib/verification-summary";
+import { describeVerificationError, summarizeVerification } from "@/lib/verification-summary";
 import type { OfflineVerifyInput, OfflineVerifyOutput } from "@/lib/wasm";
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
 import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";
+
+const HOW_IT_WORKS_URL = "https://docs.traceweave.org/docs/how-it-works";
+
+/** Plain size for people; exact byte counts stay in errors and tooltips. */
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes.toLocaleString("en-US")} bytes`;
+  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(bytes < 10_240 ? 1 : 0)} KB`;
+  return `${(bytes / 1_048_576).toFixed(bytes < 10_485_760 ? 1 : 0).replace(/\.0$/, "")} MB`;
+}
 
 interface VerifyTabProps {
   cards: ShelfCard[];
@@ -237,6 +246,13 @@ export function VerifyTab({
   };
 
   const summary = result ? summarizeVerification(result.verification) : null;
+  // A current result wins; an error with no result is the verifier's answer.
+  const failure = error && !result ? describeVerificationError(error) : null;
+  // A sample card's bundle (as loaded, or as downloaded) is labelled wherever it is checked.
+  const trimmedBundle = bundleJson.trim();
+  const sampleCard = trimmedBundle
+    ? cards.find((c) => c.isSample && (JSON.stringify(c.bundle, null, 2) === trimmedBundle || JSON.stringify(c.bundle) === trimmedBundle))
+    : undefined;
 
   return (
     <div>
@@ -244,9 +260,12 @@ export function VerifyTab({
         <div>
           <h1 className="section-title">Verify registration bundle</h1>
           <p className="section-lead">
-            Check a registration bundle’s signature and your local key-trust policy.
-            Add the original file only if you also want to check its exact bytes.
-            Processing is local after the verifier assets load.
+            Check a record: whether its signature is valid, whether this browser trusts the key
+            that signed it and, if you add the original file, whether the file is exactly the one
+            signed. Processing is local after the verifier assets load.{" "}
+            <a href={HOW_IT_WORKS_URL} target="_blank" rel="noopener noreferrer">
+              How checking works
+            </a>
           </p>
         </div>
       </div>
@@ -282,6 +301,17 @@ export function VerifyTab({
         </div>
       )}
 
+      {sampleCard && (
+        <div
+          className="panel-muted"
+          role="note"
+          style={{ marginBottom: "1.25rem", padding: "0.7rem 0.9rem", fontSize: "0.88rem" }}
+        >
+          <strong>Sample record — fictional work.</strong> Shelf made this sample with the key in
+          this browser to show how records look. It does not describe a real work.
+        </div>
+      )}
+
       <div className="workbench-grid">
         <div
           className="panel"
@@ -293,7 +323,7 @@ export function VerifyTab({
           style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
         >
           <div>
-            <div className="field-label">1. Registration bundle (.bundle.json)</div>
+            <div className="field-label">1. Record file (.bundle.json)</div>
             <input
               ref={bundleInputRef}
               type="file"
@@ -328,10 +358,11 @@ export function VerifyTab({
               }}
             >
               <div style={{ fontWeight: 500, fontSize: "0.9rem", overflowWrap: "anywhere" }}>
-                {bundleName || "Drop .bundle.json here, or click to select"}
+                {bundleName || "Drop a .bundle.json record here, or click to select"}
               </div>
               <div className="field-hint">
-                Or paste raw bundle JSON below (up to {BUNDLE_JSON_LIMIT.toLocaleString("en-US")} bytes).
+                Or paste the record below (up to{" "}
+                <span title={`${BUNDLE_JSON_LIMIT.toLocaleString("en-US")} bytes`}>{formatSize(BUNDLE_JSON_LIMIT)}</span>).
               </div>
             </div>
 
@@ -346,7 +377,7 @@ export function VerifyTab({
           </div>
 
           <div>
-            <div className="field-label">2. Original file (optional byte check)</div>
+            <div className="field-label">2. Original file (optional)</div>
             <input
               ref={artifactInputRef}
               type="file"
@@ -382,8 +413,8 @@ export function VerifyTab({
             >
               <div style={{ fontSize: "0.86rem", fontWeight: 500, overflowWrap: "anywhere" }}>
                 {artifactBytes
-                  ? `${artifactName} (${artifactBytes.byteLength.toLocaleString()} bytes)`
-                  : `Add the original file to check its bytes (optional, up to ${VERIFY_ARTIFACT_LIMIT.toLocaleString("en-US")} bytes)`}
+                  ? `${artifactName} (${formatSize(artifactBytes.byteLength)})`
+                  : `Add the original file to check it matches, byte for byte (optional, up to ${formatSize(VERIFY_ARTIFACT_LIMIT)})`}
               </div>
             </div>
             {artifactBytes && (
@@ -394,6 +425,8 @@ export function VerifyTab({
                 onClick={() => {
                   setArtifactBytes(null);
                   setArtifactName("");
+                  // A failure is now shown as the result, so clear it with the file it was for.
+                  setError(null);
                 }}
               >
                 Clear original file
@@ -401,23 +434,26 @@ export function VerifyTab({
             )}
           </div>
 
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.5rem",
-              fontSize: "0.82rem",
-              color: "var(--tw-text-muted)",
-              cursor: "pointer",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={allowSimulated}
-              onChange={(e) => setAllowSimulated(e.target.checked)}
-            />
-            Allow simulated time fixtures (testing only; not external time proof)
-          </label>
+          <details className="verify-advanced" style={{ fontSize: "0.82rem" }}>
+            <summary style={{ cursor: "pointer", color: "var(--tw-text-muted)" }}>Advanced / testing</summary>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                marginTop: "0.5rem",
+                color: "var(--tw-text-muted)",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={allowSimulated}
+                onChange={(e) => setAllowSimulated(e.target.checked)}
+              />
+              Allow simulated time fixtures (testing only; not external time proof)
+            </label>
+          </details>
 
           {inputError && (
             <div
@@ -440,7 +476,8 @@ export function VerifyTab({
             </div>
           )}
 
-          {error && (
+          {error && result && (
+            // E.g. another check is still running: the result shown is unchanged.
             <div
               role="alert"
               style={{
@@ -452,7 +489,12 @@ export function VerifyTab({
                 fontSize: "0.84rem",
               }}
             >
-              <div className="error-feedback"><div><p style={{ margin: 0 }}>{explainVerificationError(error)}</p><details><summary>Error details</summary><pre className="render-pre">{error}</pre></details></div><button type="button" className="btn btn-sm" onClick={() => setError(null)}>Dismiss error</button></div>
+              <div className="error-feedback">
+                <span>{error}</span>
+                <button type="button" className="btn btn-sm" onClick={() => setError(null)}>
+                  Dismiss error
+                </button>
+              </div>
             </div>
           )}
 
@@ -467,8 +509,11 @@ export function VerifyTab({
               borderTop: "1px solid var(--tw-border)",
             }}
           >
-            <span className="mono" style={{ fontSize: "0.74rem", color: "var(--tw-text-muted)" }}>
-              Trusted keys in policy: {policy.trustedKeys.length}
+            <span
+              style={{ fontSize: "0.78rem", color: "var(--tw-text-muted)" }}
+              title="Your own Shelf keys are trusted automatically. Other people's keys can be added in Keys & Backup."
+            >
+              Keys this browser trusts: {policy.trustedKeys.length}
             </span>
             <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
               <button
@@ -480,7 +525,8 @@ export function VerifyTab({
                 {running ? "Verifying registration…" : "Verify registration bundle"}
                 <ArrowUpRightIcon size={14} />
               </button>
-              <button type="button" className="btn" disabled={!running} onClick={invalidate}>
+              {/* Shown only while a check runs; kept in the tree so the job lease stays testable. */}
+              <button type="button" className="btn" disabled={!running} hidden={!running} onClick={invalidate}>
                 Cancel verification
               </button>
             </div>
@@ -488,43 +534,59 @@ export function VerifyTab({
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          {result ? (
-            <>
-              <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-                {summary && <>
-                  <div role="status" aria-live="polite">
-                    <h2 className="verification-heading">{summary.headline}</h2>
-                    <p className="field-hint">Signature, local key trust, file bytes and time evidence are separate checks.</p>
-                  </div>
-                  <dl className="verification-rows">
-                    {summary.rows.map(row => <div key={row.label} className="verification-row">
-                      <dt>{row.label}</dt>
-                      <dd><strong className={`verification-outcome verification-${row.tone}`}>{row.outcome}</strong><p>{row.detail}</p></dd>
-                    </div>)}
-                  </dl>
-                </>}
-                <div>
-                  <div className="field-label">Verifier’s record text</div>
-                  <pre className="render-pre" aria-label="Required registration record text">{result.renderedText}</pre>
-                </div>
-                <details className="verification-details">
-                  <summary>Technical details and raw outcomes</summary>
-                  <div className="field-label">Raw verification result (unchanged)</div>
-                  <pre className="render-pre">{JSON.stringify(result.verification, null, 2)}</pre>
-                </details>
+          {failure ? (
+            // A verifier failure is the answer, not a problem with the input.
+            <div className="panel" role="alert" style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+              <div>
+                <h2 className="verification-heading">{failure.headline}</h2>
+                <p style={{ margin: "0.35rem 0 0" }}>{failure.detail}</p>
               </div>
-            </>
+              <details className="verification-details">
+                <summary>Technical details</summary>
+                <div className="field-label">Verifier message (unchanged)</div>
+                <pre className="render-pre">{failure.code}</pre>
+              </details>
+            </div>
+          ) : result ? (
+            <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+              {summary && <>
+                <div role="status" aria-live="polite">
+                  <h2 className="verification-heading">{summary.headline}</h2>
+                  <p style={{ margin: "0.35rem 0 0" }}>{summary.lead}</p>
+                  <p className="field-hint">Signature, local key trust, file bytes and time evidence are separate checks.</p>
+                </div>
+                <dl className="verification-rows">
+                  {summary.rows.map(row => <div key={row.label} className="verification-row">
+                    <dt>{row.label}</dt>
+                    <dd><strong className={`verification-outcome verification-${row.tone}`}>{row.outcome}</strong><p>{row.detail}</p></dd>
+                  </div>)}
+                </dl>
+              </>}
+              <details className="verification-details verification-record">
+                <summary>Record text (§11)</summary>
+                <p className="field-hint">The verifier’s required wording for this record, word for word.</p>
+                <pre className="render-pre" aria-label="Required registration record text">{result.renderedText}</pre>
+              </details>
+              <details className="verification-details verification-raw">
+                <summary>Technical details and raw outcomes</summary>
+                <div className="field-label">Raw verification result (unchanged)</div>
+                <pre className="render-pre">{JSON.stringify(result.verification, null, 2)}</pre>
+              </details>
+            </div>
           ) : (
             <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
               <h2 className="verification-heading">Check a registration</h2>
               <p style={{ margin: 0, color: "var(--tw-text-muted)", fontSize: "0.9rem" }}>
-                Load a <span className="mono">.bundle.json</span> file or choose a Shelf card,
+                Load a <span className="mono">.bundle.json</span> record or choose a Shelf card,
                 then select Verify registration bundle. You can check the signature without
-                supplying the original file. A valid signature does not establish author identity or creation time.
+                supplying the original file.
               </p>
-              <LimitsBlock />
             </div>
           )}
+          <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--tw-text-muted)" }}>
+            A valid signature does not establish author identity or creation time.
+          </p>
+          <LimitsBlock />
         </div>
       </div>
     </div>

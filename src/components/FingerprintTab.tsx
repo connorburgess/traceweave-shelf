@@ -1,13 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { admitSources, EXTENSIONS, FILE_LIMIT, INPUT_LIMIT, CATALOGUE_LIMIT, SOURCE_LIMIT } from "@/lib/fingerprint";
+import { admitSources, EXTENSIONS, FILE_LIMIT } from "@/lib/fingerprint";
 import type { FingerprintOutput } from "@/lib/fingerprint";
 import { COMPARE_PROFILES } from "@/lib/wasm";
 import type { CompareProfileId } from "@/lib/types";
 
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
+import { DraftBadge, MatchingNote } from "./MatchingNote";
 
 export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   const [profile, setProfile] = useState<CompareProfileId>("go-tokens");
@@ -59,12 +60,13 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const okCount=result?result.outcomes.filter(o=>o.code==="ok").length:0;
+  const skipped=result?result.outcomes.length-okCount:0;
   return <section aria-labelledby="fingerprint-title">
     <div className="section-header"><div>
-      <h1 id="fingerprint-title" className="section-title">Fingerprint</h1>
-      <p className="section-lead">Build a catalogue from selected source files. Experimental draft.
-        A fingerprint or a match is not proof of ownership, authorship or copying.
-        A catalogue made today says nothing about when the content existed; timestamped, signed records are M4.</p>
+      <h1 id="fingerprint-title" className="section-title">Fingerprint<DraftBadge /></h1>
+      <p className="section-lead">A fingerprint file (a catalogue) summarises your source files so they can be compared later
+        without sharing the files themselves. It does include filenames and fingerprint values.</p>
     </div></div>
     <div className="panel">
       <label className="field-label" htmlFor="fingerprint-profile">Fingerprint profile</label>
@@ -72,36 +74,40 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
         onChange={e => { invalidate(); setProfile(e.target.value as CompareProfileId); setFiles([]); setResult(null); setError(""); if (input.current) input.current.value = ""; setStatus("Profile changed. Select matching source files."); }}>
         {Object.values(COMPARE_PROFILES).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
       </select>
-      <p id="fingerprint-limits">Select {EXTENSIONS[profile]} files with unique filenames, used unchanged as catalogue IDs.
-        Names must be 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens,
-        beginning with a letter or digit. Rename incompatible files before selecting them.
-        Maximum {SOURCE_LIMIT.toLocaleString("en-US")} bytes per source, {FILE_LIMIT} files,
-        source aggregate {INPUT_LIMIT.toLocaleString("en-US")} bytes, and {INPUT_LIMIT.toLocaleString("en-US")} combined source, UTF-8 filename, configuration and numeric framing bytes.
-        Catalogues are limited to {CATALOGUE_LIMIT.toLocaleString("en-US")} bytes. These are implementation limits, not frozen WEB.6 budgets.</p>
-      <div className="panel-muted" onDragOver={e => e.preventDefault()}
+      <div className="dropzone" style={{ marginTop: "0.85rem", cursor: "default" }} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); if (!running) select(Array.from(e.dataTransfer.files)); }}>
         <label className="field-label" htmlFor="fingerprint-files">Choose source files, or drop them here</label>
         <input ref={input} id="fingerprint-files" type="file" multiple accept={EXTENSIONS[profile]}
           disabled={running} aria-describedby="fingerprint-limits"
           onChange={e => { select(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+        <p id="fingerprint-limits" className="field-hint" style={{ marginBottom: 0 }}>
+          Use {EXTENSIONS[profile]} files with different, lowercase names and no spaces (for example main{EXTENSIONS[profile]}).
+          Up to {FILE_LIMIT} files, 1 MB each. Rename other files first.</p>
       </div>
       <ul>{files.map(f => <li key={f.name}>{f.name} — {f.size.toLocaleString("en-US")} bytes</li>)}</ul>
-      <p>Only the selected profile is applied; filenames do not trigger automatic switching.
-        After engine assets load, processing runs locally in a worker. This flow does not store files or catalogues;
-        downloads occur only when you choose them. A catalogue discloses filenames, digests and fingerprints; review before sharing.</p>
+      <p className="field-hint">Files are read in this browser and are not stored. Nothing is downloaded until you choose to.</p>
       <button type="button" className="btn btn-primary" disabled={running || !files.length} onClick={start}>Fingerprint files</button>{" "}
-      <button type="button" className="btn" disabled={!running} onClick={cancel}>Cancel fingerprinting</button>
+      {running && <button type="button" className="btn" onClick={cancel}>Cancel fingerprinting</button>}
       <p role="status" aria-live="polite">{status}</p>
       <p aria-live="off">{heartbeat}</p>
       {error && <p role="alert">{error}</p>}
       {result && <div>
         <h2>Catalogue ready</h2>
-        <p>Error and insufficient-token entries remain in the catalogue; they are not successful fingerprints.</p>
+        <p><strong>{okCount} {okCount === 1 ? "file" : "files"} fingerprinted, {skipped} skipped.</strong>{" "}
+          {skipped > 0 && "Skipped files stay listed in the catalogue with their reason, but they have no fingerprints. "}
+          Next, use the catalogue in Catalogue comparison.</p>
         <ul>{result.outcomes.map(o => <li key={o.id}>{o.id}: {o.code}</li>)}</ul>
-        <p className="mono" style={{ overflowWrap: "anywhere" }}>Catalogue SHA-256: {result.catalogueSha256}<br />Configuration SHA-256: {result.configSha256}</p>
+        <p>Download the catalogue to compare it later. The configuration file records how the fingerprints were made
+          (the extraction configuration); it is not the comparison configuration that Catalogue comparison also asks for.
+          Review a catalogue before sharing it.</p>
         <button type="button" className="btn" onClick={() => download(result, `${profile}.catalogue.json`)}>Download catalogue</button>{" "}
         <button type="button" className="btn" onClick={() => download(result, `${profile}.config.json`, true)}>Download exact configuration</button>
+        <details className="verification-details" style={{ marginTop: "1rem" }}>
+          <summary>Technical details</summary>
+          <p className="mono" style={{ overflowWrap: "anywhere" }}>Catalogue SHA-256: {result.catalogueSha256}<br />Configuration SHA-256: {result.configSha256}</p>
+        </details>
       </div>}
     </div>
+    <MatchingNote docsHref="https://github.com/connorburgess/traceweave-shelf/blob/main/docs/fingerprint-flow.md" docsLabel="Fingerprint docs on GitHub" />
   </section>;
 }

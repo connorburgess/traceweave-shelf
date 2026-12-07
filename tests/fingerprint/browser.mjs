@@ -5,14 +5,14 @@ import http from 'node:http';
 import cp from 'node:child_process';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {engineOracle} from '../support/engine-oracle.mjs';
 const root=process.cwd(), evidence=process.env.FINGERPRINT_EVIDENCE_DIR;
 function retain(name, data) { if (evidence) { fs.mkdirSync(evidence, {recursive:true}); fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n'); } }
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shelf-fingerprint-browser-'));
 const download=path.join(tmp,'downloads');fs.mkdirSync(download);
 const source=path.join(tmp,'case.go');fs.writeFileSync(source,'package main\nfunc Sum(a,b int) int { return a+b }\n');
-const privateDir=path.join(tmp,'private');fs.mkdirSync(privateDir);
-const cliEnv={...process.env,TRACEWEAVE_PRIVATE_DIR:privateDir};
 const validGo=fs.readFileSync(source,'utf8');
+const oracle=await engineOracle(root,tmp);
 const requests=[];
 let failWasm=false;
 let holdWasm=false; const held=[];
@@ -84,9 +84,8 @@ try {
  const bytes=fs.readFileSync(download+'/go-tokens.catalogue.json');
  await key('Tab');assert.equal(await evaluate('document.activeElement.textContent'),'Download exact configuration');await key('Enter');
  await waitDownload('go-tokens.config.json');
- const cli=process.env.TRACEWEAVE_CLI;assert(cli);
  const nativeOut=path.join(tmp,'native.catalogue.json');
- cp.execFileSync(cli,['build-catalogue','--config',download+'/go-tokens.config.json','--source',`case.go=${source}`,'--out',nativeOut],{env:cliEnv});const native=fs.readFileSync(nativeOut);assert.deepEqual(bytes,native);
+ oracle.buildCatalogue(download+'/go-tokens.config.json',[['case.go',source]],nativeOut);const native=fs.readFileSync(nativeOut);assert.deepEqual(bytes,native);
  // FP-1: refusal must precede reads, worker creation, readiness and exports.
  await evaluate(`(()=>{window.__fpProbe={workers:0,reads:0};const W=window.Worker;window.Worker=class extends W{constructor(...args){super(...args);window.__fpProbe.workers++;}};const slice=File.prototype.slice;File.prototype.slice=function(...args){window.__fpProbe.reads++;return slice.apply(this,args);};})()`);
  const idRefusals=['Foo.go','two words.go','é.go','--flag.go','a'.repeat(62)+'.go'];
@@ -133,7 +132,7 @@ try {
  failWasm=false;
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
- const report={chrome:(await send('Browser.getVersion')),scope:'Disposable local headless Chrome; synthetic files only; no shared browser. CDP file injection substitutes for native chooser, not an OS chooser accessibility test.',keyboard:['Enter activates Fingerprint navigation','Tab moves profile -> file input -> Start','Enter starts actual worker job','Enter downloads exact catalogue','Tab then Enter downloads config'],cliByteEqualDownload:true,sha256:createHash('sha256').update(bytes).digest('hex'),dropJobComplete:true,overLimitRefusal:true,invalidIdEarlyRefusals:idRefusals.length,exact64ReadyAndBuilt:true,assetLoadJobCancelled:true,assetFailureRefused:true,retryRecovered:true,requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
+ const report={chrome:(await send('Browser.getVersion')),scope:'Disposable local headless Chrome; synthetic files only; no shared browser. CDP file injection substitutes for native chooser, not an OS chooser accessibility test.',keyboard:['Enter activates Fingerprint navigation','Tab moves profile -> file input -> Start','Enter starts actual worker job','Enter downloads exact catalogue','Tab then Enter downloads config'],cliByteEqualDownload:oracle.native,oracleByteEqualDownload:true,sha256:createHash('sha256').update(bytes).digest('hex'),dropJobComplete:true,overLimitRefusal:true,invalidIdEarlyRefusals:idRefusals.length,exact64ReadyAndBuilt:true,assetLoadJobCancelled:true,assetFailureRefused:true,retryRecovered:true,requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
  assert.equal(report.exceptions.length,0);
  retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}

@@ -2,9 +2,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createSignedRegistrationBundle, sha256Hex } from "@/lib/crypto";
-import { buildStaticHtmlEmbed } from "@/lib/embed";
 import {
   inferMediaCategory,
+  loadLastBackupAt,
   mediaCategoryToContentKind,
 } from "@/lib/storage";
 import type {
@@ -18,7 +18,7 @@ import type {
 import { subjectLabelError, suggestSubjectLabel } from "@/lib/registration-label";
 import { runOfflineVerify } from "@/lib/wasm";
 import { ConcreteCard } from "./ConcreteCard";
-import { ArrowUpRightIcon, CopyIcon, DownloadIcon } from "./Icons";
+import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";
 
 interface RegisterTabProps {
@@ -27,6 +27,10 @@ interface RegisterTabProps {
   onEnsureKey: () => Promise<LocalSigningKey>;
   onCardCreated: (card: ShelfCard) => void;
   onVerifyCard: (card: ShelfCard) => void;
+  /** Optional: switch to the Shelf tab. Without it, the Shelf tab button is used. */
+  onViewShelf?: () => void;
+  /** Optional: open Keys & Backup. Without it, the prompt names the button instead. */
+  onOpenKeys?: () => void;
 }
 
 const DEFAULT_SAMPLE_TEXT = `A registration record binds exact bytes to a signing key without uploading the work.
@@ -34,6 +38,19 @@ Keep the .bundle.json file beside your artifact so anyone can check it offline.`
 
 const REGISTER_FILE_LIMIT = 16_777_216; // 16 MiB local browser/WASM registration cap
 const REGISTER_TEXT_LIMIT = 1_048_576; // 1 MiB pasted-text cap (retained on cards in localStorage)
+const HOW_IT_WORKS_URL = "https://docs.traceweave.org/docs/how-it-works";
+
+/** Plain size for people; the exact byte count stays in errors and tooltips. */
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes.toLocaleString("en-US")} bytes`;
+  if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(bytes < 10_240 ? 1 : 0)} KB`;
+  return `${(bytes / 1_048_576).toFixed(bytes < 10_485_760 ? 1 : 0).replace(/\.0$/, "")} MB`;
+}
+
+/** Same rule as a picked file: "Rain Poem" becomes "rain-poem.txt". */
+function labelFromTitle(title: string): string {
+  return title.trim() ? suggestSubjectLabel(`${title.trim()}.txt`) : "statement.txt";
+}
 
 export function RegisterTab({
   activeKey,
@@ -41,6 +58,8 @@ export function RegisterTab({
   onEnsureKey,
   onCardCreated,
   onVerifyCard,
+  onViewShelf,
+  onOpenKeys,
 }: RegisterTabProps) {
   const [inputMode, setInputMode] = useState<"file" | "text">("file");
   const [readingFile, setReadingFile] = useState(false);
@@ -60,7 +79,8 @@ export function RegisterTab({
   const [signing, setSigning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdCard, setCreatedCard] = useState<ShelfCard | null>(null);
-  const [copiedHtml, setCopiedHtml] = useState(false);
+  // True once the person types in the label; until then it follows the file or title.
+  const [subjectEdited, setSubjectEdited] = useState(false);
   const fileRead = useRef(0);
   const fileReadPending = useRef(false);
   // Disabled native controls do not disable custom drops or retained callbacks.
@@ -127,7 +147,7 @@ export function RegisterTab({
         setOriginalFilename("");
         setSuggestedLabel(null);
         setError(
-          `Selected file exceeds the ${REGISTER_FILE_LIMIT.toLocaleString("en-US")}-byte local registration limit; refused before reading.`,
+          `Selected file is larger than the ${formatSize(REGISTER_FILE_LIMIT)} limit (${REGISTER_FILE_LIMIT.toLocaleString("en-US")} bytes); refused before reading.`,
         );
         return;
       }
@@ -148,7 +168,7 @@ export function RegisterTab({
         setOriginalFilename("");
         setSuggestedLabel(null);
         setError(
-          `Selected file exceeds the ${REGISTER_FILE_LIMIT.toLocaleString("en-US")}-byte local registration limit.`,
+          `Selected file is larger than the ${formatSize(REGISTER_FILE_LIMIT)} limit (${REGISTER_FILE_LIMIT.toLocaleString("en-US")} bytes).`,
         );
         return;
       }
@@ -158,6 +178,7 @@ export function RegisterTab({
       setSubjectName(suggestion);
       setSuggestedLabel(suggestion !== file.name ? suggestion : null);
       setSubjectTouched(false);
+      setSubjectEdited(false);
       if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, "") || file.name);
       setMediaCategory(inferMediaCategory(file.name, file.type));
     } catch {
@@ -247,20 +268,20 @@ export function RegisterTab({
     }
     if (inputMode === "text" && activeBytes.byteLength > REGISTER_TEXT_LIMIT) {
       setError(
-        `Pasted text exceeds the ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")}-byte local text limit. Shorten the text or register it as a file.`,
+        `Pasted text is larger than the ${formatSize(REGISTER_TEXT_LIMIT)} local text limit (${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} bytes). Shorten the text or register it as a file.`,
       );
       return;
     }
     if (inputMode === "file" && activeBytes.byteLength > REGISTER_FILE_LIMIT) {
       setError(
-        `Selected file exceeds the ${REGISTER_FILE_LIMIT.toLocaleString("en-US")}-byte local registration limit.`,
+        `Selected file is larger than the ${formatSize(REGISTER_FILE_LIMIT)} limit (${REGISTER_FILE_LIMIT.toLocaleString("en-US")} bytes).`,
       );
       return;
     }
 
     setSubjectTouched(true);
     if (labelError) {
-      setError("Review the signed subject label before signing.");
+      setError("Check the file name in the record before signing.");
       subjectInputRef.current?.focus();
       return;
     }
@@ -353,28 +374,12 @@ export function RegisterTab({
     }
   };
 
-  const handleCopyEmbed = async () => {
-    if (!createdCard) return;
-    try {
-      await navigator.clipboard.writeText(buildStaticHtmlEmbed(createdCard));
-      setCopiedHtml(true);
-      window.setTimeout(() => setCopiedHtml(false), 1800);
-    } catch {
-      // ignore
-    }
-  };
+  // Read only after a successful sign, in the browser; the drawer records exports here.
+  const backupMissing = createdCard ? !loadLastBackupAt() : false;
 
-  const handleDownloadBundle = () => {
-    if (!createdCard) return;
-    const blob = new Blob([JSON.stringify(createdCard.bundle, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${createdCard.twRef}.bundle.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const viewShelf = () => {
+    if (onViewShelf) onViewShelf();
+    else document.getElementById("tab-shelf")?.click();
   };
 
   return (
@@ -383,8 +388,12 @@ export function RegisterTab({
         <div>
           <h1 className="section-title">Register</h1>
           <p className="section-lead">
-            Sign a record of your file’s exact bytes with a local key. Review the signed label,
-            then save the card and download its <span className="mono">draft-5</span> registration bundle.
+            Make a signed record of a file or some text, using the key in this browser. Later,
+            anyone with the record can check that a file is exactly the one you signed. Your file
+            is not uploaded.{" "}
+            <a href={HOW_IT_WORKS_URL} target="_blank" rel="noopener noreferrer">
+              How records work
+            </a>
           </p>
         </div>
       </div>
@@ -410,6 +419,8 @@ export function RegisterTab({
                 if (signingGuard.current) return;
                 setInputMode("file");
                 setCreatedCard(null);
+                // Paste text may have replaced the label; restore the loaded file's unless the user edited it.
+                if (!subjectEdited && fileBytes && originalFilename) setSubjectName(suggestSubjectLabel(originalFilename));
               }}
             >
               Drop or pick file
@@ -425,7 +436,7 @@ export function RegisterTab({
                 setReadingFile(false);
                 setInputMode("text");
                 setCreatedCard(null);
-                if (!subjectName) setSubjectName("statement.txt");
+                if (!subjectName || !subjectEdited) setSubjectName(labelFromTitle(title));
               }}
             >
               Paste text
@@ -439,7 +450,7 @@ export function RegisterTab({
                   if (signingGuard.current) return;
                   setTextInput(DEFAULT_SAMPLE_TEXT);
                   if (!title) setTitle("Archival Note");
-                  if (!subjectName) setSubjectName("archival-note.txt");
+                  if (!subjectName || !subjectEdited) setSubjectName("archival-note.txt");
                   setMediaCategory("writing");
                 }}
               >
@@ -488,18 +499,20 @@ export function RegisterTab({
               >
                 <div style={{ fontWeight: 500, fontSize: "0.92rem" }}>
                   {readingFile ? "Reading selected file…" : fileBytes
-                    ? `${originalFilename} (${fileBytes.byteLength.toLocaleString()} bytes)`
+                    ? `${originalFilename} (${formatSize(fileBytes.byteLength)})`
                     : "Drop any file here, or click to select"}
                 </div>
                 <div className="field-hint" style={{ marginTop: "0.35rem" }}>
-                  Code, prose, images, audio, PDFs, or archives (up to {REGISTER_FILE_LIMIT.toLocaleString("en-US")} bytes). Hashed locally; zero bytes uploaded.
+                  Any file: code, writing, images, audio, PDFs or archives, up to{" "}
+                  <span title={`${REGISTER_FILE_LIMIT.toLocaleString("en-US")} bytes`}>{formatSize(REGISTER_FILE_LIMIT)}</span>.
+                  Read in this browser; nothing is uploaded.
                 </div>
               </div>
             </>
           ) : (
             <div>
               <label htmlFor="reg-text" className="field-label">
-                Exact UTF-8 text bytes
+                Text to register
               </label>
               <textarea
                 id="reg-text"
@@ -510,28 +523,23 @@ export function RegisterTab({
                   setTextInput(e.target.value);
                   setCreatedCard(null);
                 }}
-                placeholder="Paste exact UTF-8 text to register…"
+                placeholder="Paste or type the text to register…"
               />
-              <span className="field-hint mono">
-                {activeBytes ? `${activeBytes.byteLength.toLocaleString()} / ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes` : `0 / ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes`}
-                {textInput.includes("\r\n") ? " · CRLF line endings detected" : ""}
+              <span className="field-hint" title={`${(activeBytes?.byteLength ?? 0).toLocaleString("en-US")} of ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes`}>
+                {formatSize(activeBytes?.byteLength ?? 0)} of {formatSize(REGISTER_TEXT_LIMIT)}. Shelf signs exactly these characters; changing even a space makes a different record.
+                {textInput.includes("\r\n") ? " Windows line endings (CRLF) detected." : ""}
               </span>
             </div>
           )}
 
           {displayedSha256 && (
-            <div
-              className="panel-muted mono"
-              style={{
-                marginTop: "0.9rem",
-                padding: "0.65rem 0.8rem",
-                fontSize: "0.75rem",
-                wordBreak: "break-all",
-              }}
-            >
-              <span style={{ color: "var(--tw-text-muted)" }}>SHA-256: </span>
-              {displayedSha256}
-            </div>
+            <details className="panel-muted" style={{ marginTop: "0.9rem", padding: "0.55rem 0.8rem", fontSize: "0.8rem" }}>
+              <summary>Technical details</summary>
+              <div className="mono" style={{ marginTop: "0.45rem", fontSize: "0.75rem", wordBreak: "break-all" }}>
+                <span style={{ color: "var(--tw-text-muted)" }}>SHA-256 of the bytes to sign: </span>
+                {displayedSha256}
+              </div>
+            </details>
           )}
 
           <div
@@ -545,7 +553,7 @@ export function RegisterTab({
           >
             <div>
               <label htmlFor="reg-title" className="field-label">
-                Work title (card display)
+                Work title (shown on the card)
               </label>
               <input
                 id="reg-title"
@@ -553,13 +561,21 @@ export function RegisterTab({
                 type="text"
                 placeholder="e.g. Ledger Hash Module v0.4"
                 value={title}
-                onChange={(e) => !signingGuard.current && setTitle(e.target.value)}
+                onChange={(e) => {
+                  if (signingGuard.current) return;
+                  setTitle(e.target.value);
+                  // Pasted text has no file name: follow the title until the label is edited.
+                  if (inputMode === "text" && !subjectEdited) {
+                    setSubjectName(labelFromTitle(e.target.value));
+                    setCreatedCard(null);
+                  }
+                }}
               />
             </div>
 
             <div>
               <label htmlFor="reg-subject" className="field-label">
-                Signed subject label
+                File name in the record
               </label>
               <input
                 id="reg-subject"
@@ -571,13 +587,14 @@ export function RegisterTab({
                 type="text"
                 placeholder="e.g. ledger_hash.go"
                 value={subjectName}
-                onChange={(e) => { if (signingGuard.current) return; setSubjectName(e.target.value); setCreatedCard(null); }}
+                onChange={(e) => { if (signingGuard.current) return; setSubjectName(e.target.value); setSubjectEdited(true); setCreatedCard(null); }}
               />
               <p id="reg-subject-hint" className="field-hint">
-                1–64 ASCII characters: lowercase a–z, digits, dots, underscores or hyphens.
-                Start with a letter or digit. Included in the signature; your file is unchanged.
+                Signed into the record; your own file is not renamed. Use lowercase letters,
+                digits, dots, underscores or hyphens (no spaces), starting with a letter or digit,
+                up to 64 characters.
               </p>
-              {suggestedLabel && <p className="field-hint">Suggested from your filename: <span className="mono">{suggestedLabel}</span>. Review or edit before signing.</p>}
+              {suggestedLabel && inputMode === "file" && <p className="field-hint">Filled in from your file name as <span className="mono">{suggestedLabel}</span>. Edit it if you like.</p>}
               {subjectTouched && labelError && <p id="reg-subject-error" className="field-error" role="alert">{labelError}</p>}
             </div>
           </div>
@@ -610,7 +627,7 @@ export function RegisterTab({
 
             <div>
               <label htmlFor="reg-ai" className="field-label">
-                Declared AI use (optional, not checked)
+                AI use (optional · declared, not checked)
               </label>
               <select
                 id="reg-ai"
@@ -647,16 +664,20 @@ export function RegisterTab({
 
           <div style={{ marginTop: "0.85rem" }}>
             <label htmlFor="reg-created" className="field-label">
-              Claimed creation time UTC (optional, not proved)
+              When you made it (optional · declared, not checked)
             </label>
             <input
               id="reg-created"
               className="input mono"
               type="text"
-              placeholder="e.g. 2026-11-25T12:00:00Z"
+              placeholder="e.g. 2026-11-25 or 2026-11-25T12:00:00Z"
+              aria-describedby="reg-created-hint"
               value={claimedCreatedAt}
               onChange={(e) => !signingGuard.current && setClaimedCreatedAt(e.target.value)}
             />
+            <p id="reg-created-hint" className="field-hint">
+              A date (UTC). It is saved as your claim; Shelf cannot prove when the work was made.
+            </p>
           </div>
 
           {error && (
@@ -689,7 +710,7 @@ export function RegisterTab({
             }}
           >
             <span className="mono" style={{ fontSize: "0.75rem", color: "var(--tw-text-muted)" }}>
-              {activeKey ? `Signing key: ${activeKey.keyid}` : "Generates local Ed25519 key on sign"}
+              {activeKey ? `Signing key: ${activeKey.keyid}` : "Shelf creates a signing key in this browser when you sign"}
             </span>
             <button
               type="submit"
@@ -704,52 +725,60 @@ export function RegisterTab({
         </form>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          <div>
-            <div
-              className="mono"
-              style={{
-                fontSize: "0.74rem",
-                textTransform: "uppercase",
-                letterSpacing: "0.05em",
-                color: "var(--tw-text-muted)",
-                marginBottom: "0.5rem",
-              }}
-            >
-              {createdCard ? "Signed card (saved to Shelf)" : "Unsigned preview — card claims below are illustrative"}
-            </div>
-            <ConcreteCard
-              card={previewCard}
-              showActions={Boolean(createdCard)}
-              onVerify={createdCard ? onVerifyCard : undefined}
-            />
-          </div>
-
           {createdCard && (
-            <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-              <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
-                <button type="button" className="btn btn-primary btn-sm" onClick={handleDownloadBundle}>
-                  <DownloadIcon size={13} />
-                  Download .bundle.json
-                </button>
-                <button type="button" className="btn btn-sm" onClick={handleCopyEmbed}>
-                  <CopyIcon size={13} />
-                  {copiedHtml ? "Copied static HTML" : "Copy zero-JS HTML embed"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onVerifyCard(createdCard)}
-                >
-                  Open in Verify registration
+            <div className="panel" role="status" style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+              <h2 className="verification-heading">Saved to your Shelf</h2>
+              <p style={{ margin: 0, fontSize: "0.9rem" }}>
+                The card below is your signed record. Use its buttons to download the record,
+                copy a reference or web badge, or check it in Verify.
+              </p>
+              <div>
+                <button type="button" className="btn btn-sm" onClick={viewShelf}>
+                  View on Shelf
                   <ArrowUpRightIcon size={13} />
                 </button>
               </div>
-
-              <div>
-                <div className="field-label">Verifier’s required record text (§11)</div>
-                <pre className="render-pre">{createdCard.renderedText}</pre>
-              </div>
+              {backupMissing && (
+                <div className="panel-muted" style={{ padding: "0.6rem 0.8rem", fontSize: "0.85rem" }}>
+                  <strong>Back up your key.</strong> Your key and cards are stored only in this
+                  browser. If browser data is cleared without a backup, they are gone.{" "}
+                  {onOpenKeys ? (
+                    <button type="button" className="btn btn-sm" onClick={onOpenKeys}>
+                      Back up your key
+                    </button>
+                  ) : (
+                    <>Use <strong>Keys &amp; Backup</strong> at the top of the page to export one.</>
+                  )}
+                </div>
+              )}
             </div>
+          )}
+
+          {createdCard || activeBytes ? (
+            <div>
+              {!createdCard && (
+                <div className="field-hint" style={{ marginBottom: "0.5rem" }}>
+                  Preview, not signed yet
+                </div>
+              )}
+              <ConcreteCard
+                card={previewCard}
+                showActions={Boolean(createdCard)}
+                onVerify={createdCard ? onVerifyCard : undefined}
+              />
+            </div>
+          ) : (
+            <div className="panel-muted" style={{ padding: "1.25rem", fontSize: "0.9rem", color: "var(--tw-text-muted)" }}>
+              Your card will appear here once you add a file or some text.
+            </div>
+          )}
+
+          {createdCard && (
+            <details className="verification-details verification-record">
+              <summary>Record text (§11)</summary>
+              <p className="field-hint">The verifier’s required wording for this record, word for word.</p>
+              <pre className="render-pre" aria-label="Verifier’s required record text">{createdCard.renderedText}</pre>
+            </details>
           )}
 
           <LimitsBlock />

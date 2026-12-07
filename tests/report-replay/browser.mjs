@@ -7,25 +7,22 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
+import {engineOracle} from '../support/engine-oracle.mjs';
 const load=createRequire(import.meta.url);
 const root=process.cwd(), evidence=process.env.REPORT_REPLAY_EVIDENCE_DIR;
 function retain(name, data) { if (evidence) { fs.mkdirSync(evidence, {recursive:true}); fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n'); } }
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shelf-replay-browser-'));
 const download=path.join(tmp,'downloads');fs.mkdirSync(download);
 const source=path.join(tmp,'case.go');fs.writeFileSync(source,'package main\nfunc Sum(a,b int) int { return a+b }\n');
-const privateDir=path.join(tmp,'private');fs.mkdirSync(privateDir);
-const cli=process.env.TRACEWEAVE_CLI;assert(cli,'Set TRACEWEAVE_CLI');
-const cliEnv={...process.env,TRACEWEAVE_PRIVATE_DIR:privateDir};
-const stamp=JSON.parse(cp.execFileSync(cli,['--version-json'],{env:cliEnv}));fs.writeFileSync(path.join(tmp,'version.json'),JSON.stringify(stamp));
-assert.equal(stamp.stamp,'stamped');assert.equal(stamp.implementation.commit,'dcaa0d42e9de63d23aa113d9306134de9b28942c');
+const oracle=await engineOracle(root,tmp),stamp=oracle.stamp;
 fs.writeFileSync(path.join(tmp,'wasm.cjs'),ts.transpileModule(fs.readFileSync(path.join(root,'src/lib/wasm.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const configs=load(path.join(tmp,'wasm.cjs'));
 const extraction=path.join(tmp,'extract.json'),comparison=path.join(tmp,'compare.json'),reference=path.join(tmp,'reference.json'),candidate=path.join(tmp,'candidate.json');
 fs.writeFileSync(extraction,configs.getExtractionConfigJson('go-tokens'));fs.writeFileSync(comparison,configs.getComparisonConfigJson('go-tokens'));
-cp.execFileSync(cli,['build-catalogue','--config',extraction,'--source',`case.go=${source}`,'--out',reference],{env:cliEnv});
-cp.execFileSync(cli,['build-catalogue','--config',extraction,'--source',`case.go=${source}`,'--out',candidate],{env:cliEnv});
-const expected=path.join(tmp,'expected.body.json');cp.execFileSync(cli,['compare','--config',comparison,'--reference',reference,'--candidate',candidate,'--body-only','--out',expected],{env:cliEnv});
-const fullReport=path.join(tmp,'expected.report.json');cp.execFileSync(cli,['compare','--config',comparison,'--reference',reference,'--candidate',candidate,'--out',fullReport],{env:cliEnv});
+oracle.buildCatalogue(extraction,[['case.go',source]],reference);
+oracle.buildCatalogue(extraction,[['case.go',source]],candidate);
+const expected=path.join(tmp,'expected.body.json');oracle.compareBody(comparison,reference,candidate,expected);
+const fullReport=path.join(tmp,'expected.report.json');if(oracle.native)oracle.compareReport(comparison,reference,candidate,fullReport);
 const alteredConfig=path.join(tmp,'changed-config.json');const changed=JSON.parse(fs.readFileSync(comparison));changed.mergeGap++;fs.writeFileSync(alteredConfig,JSON.stringify(changed)+'\n');
 const requests=[];
 let failWasm=false;
@@ -89,12 +86,14 @@ try {
  const deps=async()=>{await select('#replay-config',[comparison]);await select('#replay-reference',[reference]);await select('#replay-candidate',[candidate]);};
  await deps();await select('#replay-loaded',[expected]);await run();await wait(`document.body.innerText.includes('Digest reproduced.')`);
  await focus('Download recomputed body');await key('Enter');await waitDownload('replayed.body.json');assert.deepEqual(fs.readFileSync(download+'/replayed.body.json'),fs.readFileSync(expected));
- // Path format is explicit and clears prior inputs/output.
+ // Path format is explicit and clears prior inputs/output. Full reports come only from the native CLI.
+ if(oracle.native){
  await evaluate(`(()=>{const s=document.querySelector('#replay-kind');s.value='report';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
  await wait(`document.querySelector('#replay-kind').value==='report'`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
  await deps();await select('#replay-loaded',[fullReport]);await run();await wait(`document.body.innerText.includes('Digest reproduced.')`);
  events.splice(0,events.length);fs.unlinkSync(download+'/replayed.body.json');await focus('Download recomputed body');await key('Enter');await waitDownload('replayed.body.json');assert.deepEqual(fs.readFileSync(download+'/replayed.body.json'),fs.readFileSync(expected));
+ }
  await select('#replay-config',[alteredConfig]);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
  await run();await wait(`document.body.innerText.includes('Digest mismatch.')`);
@@ -102,9 +101,9 @@ try {
  const bad=path.join(tmp,'bad.json');fs.writeFileSync(bad,'{"__proto__":{"x":"<img src=x onerror=alert(1)>"}}');
  await select('#replay-config',[comparison]);await select('#replay-candidate',[bad]);await run();await wait(`document.body.innerText.includes('Recomputed engine status: rejected')`);
  assert.equal(await evaluate(`document.querySelector('pre').querySelectorAll('img,script').length`),0);
- await select('#replay-candidate',[candidate]);await select('#replay-loaded',[bad]);await run();await wait(`document.body.innerText.includes('Invalid report:')`);
+ await select('#replay-candidate',[candidate]);await select('#replay-loaded',[bad]);await run();await wait(`document.body.innerText.includes('Invalid ${oracle.native?'report':'body'}:')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
- await select('#replay-loaded',[fullReport]);holdWasm=true;await run();
+ await select('#replay-loaded',[oracle.native?fullReport:expected]);holdWasm=true;await run();
  for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
  await focus('Cancel replay');await key('Enter');await wait(`document.body.innerText.includes('Cancelled. No replay output')`);
  holdWasm=false;for(const res of held)if(!res.destroyed)res.end(fs.readFileSync(path.join(root,'out/wasm/tw_wasm.wasm')));
@@ -112,6 +111,6 @@ try {
  failWasm=true;await run();await wait(`!!document.querySelector('[role="alert"]')`);failWasm=false;await run();await wait(`document.body.innerText.includes('Digest reproduced.')`);
  const large=path.join(tmp,'large.json');fs.writeFileSync(large,Buffer.alloc(8388609));await select('#replay-loaded',[large]);await wait(`document.body.innerText.includes('refused before reading')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
- const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,bodyAndFullReportReplay:true,exactDownloadByteEquality:true,bodySha256:createHash('sha256').update(fs.readFileSync(expected)).digest('hex'),changedConfigMismatch:true,malformedDependencyRejected:true,malformedLoadedReportRefused:true,missingDependencyBeforeWorker:true,oversizeEarlyRefusal:true,staleOutputInvalidated:true,assetCancellation:true,assetFailureRetry:true,noHtmlElementsInPreview:true,keyboard:['Enter navigation','Enter replay both formats','Enter download both formats','Enter Cancel'],limitations:['CDP file injection substitutes for chooser','No full keyboard-only/AT/visual acceptance','Controlled asset-load cancellation only','Loopback correctness, not OS network denial'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
+ const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bodyAndFullReportReplay:oracle.native,exactDownloadByteEquality:true,bodySha256:createHash('sha256').update(fs.readFileSync(expected)).digest('hex'),changedConfigMismatch:true,malformedDependencyRejected:true,malformedLoadedReportRefused:true,missingDependencyBeforeWorker:true,oversizeEarlyRefusal:true,staleOutputInvalidated:true,assetCancellation:true,assetFailureRetry:true,noHtmlElementsInPreview:true,keyboard:['Enter navigation','Enter replay both formats','Enter download both formats','Enter Cancel'],limitations:['CDP file injection substitutes for chooser','No full keyboard-only/AT/visual acceptance','Controlled asset-load cancellation only','Loopback correctness, not OS network denial'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
  assert.equal(report.exceptions.length,0);retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}

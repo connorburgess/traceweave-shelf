@@ -5,6 +5,7 @@ import type { CompareFiles, CatalogueComparisonResult } from "@/lib/catalogue-co
 const empty: CompareFiles = {mode:"catalogues",reference:null,candidate:null,comparisonConfig:null,extractionConfig:null,sources:[]};
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
+import { DraftBadge, MatchingNote } from "./MatchingNote";
 export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   const [selection,setSelection] = useState<CompareFiles>(empty);
   const [result,setResultState] = useState<CatalogueComparisonResult|null>(null);
@@ -36,19 +37,23 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
     <p>{selection[key]?.name??"No file selected"}</p>
   </div>;}
   return <section aria-labelledby="catalogue-comparison-title">
-    <div className="section-header"><div><h1 id="catalogue-comparison-title" className="section-title">Catalogue comparison</h1>
-      <p className="section-lead">Experimental draft. Compare two catalogues, or a reference catalogue and candidate source files.
-      A fingerprint or a match is not proof of ownership, authorship or copying. A catalogue made today says nothing about when the content existed; timestamped, signed records are M4.</p>
+    <div className="section-header"><div><h1 id="catalogue-comparison-title" className="section-title">Catalogue comparison<DraftBadge /></h1>
+      <p className="section-lead">Compare two catalogues from Fingerprint, or a catalogue and a set of source files, without sharing the files themselves.</p>
     </div></div>
     <div className="panel">
+      <h2 style={{ marginTop: 0, fontSize: "1rem" }}>Files you need</h2>
+      <ul style={{ fontSize: "0.88rem" }}>
+        <li><strong>Comparison configuration</strong>: tells the engine how to compare. For Go-profile code, Shelf ships one you can use:{" "}
+          <a href="/testing-fixtures/config/comparison-config.json" download="comparison-config.json">download the comparison configuration (Go)</a>.
+          Fingerprint&rsquo;s &ldquo;exact configuration&rdquo; file is the extraction configuration, not this one.</li>
+        <li><strong>Reference catalogue</strong>: a catalogue from Fingerprint (&ldquo;Download catalogue&rdquo;).</li>
+        <li><strong>Candidate</strong>: either a second catalogue from Fingerprint, or the candidate source files plus the extraction configuration they should be fingerprinted with (Fingerprint&rsquo;s &ldquo;Download exact configuration&rdquo;).</li>
+      </ul>
       <label className="field-label" htmlFor="catalogue-path">What are you comparing?</label>
       <select id="catalogue-path" className="input" disabled={busy} value={selection.mode} onChange={e=>{invalidate();setSelection({...empty,mode:e.target.value as CompareFiles["mode"]});}}>
         <option value="catalogues">Two catalogues</option><option value="sources">Catalogue and source files</option>
       </select>
-      <p>Limits: 4,194,304 bytes and 1,000 entries per catalogue; 65,536 bytes per configuration;
-        1,048,576 bytes per source or the lower selected config cap; 32 source files;
-        8,388,608 combined input bytes including configs, source IDs and numeric framing. Output limit: 8,388,608 bytes, checked after construction.
-        These are implementation limits, not frozen WEB.6 budgets.</p>
+      <p className="field-hint">Catalogues up to 4 MB, configurations up to 64 KB, up to 32 source files of 1 MB each.</p>
       {field("comparisonConfig","Comparison configuration (exact bytes)")}
       {field("reference","Reference catalogue")}
       {selection.mode==="catalogues"?field("candidate","Candidate catalogue"):<>
@@ -60,23 +65,20 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
           catch(err){setSelection(s=>({...s,sources:[]}));setError(err instanceof Error?err.message:"Source selection refused before reading.");}
         }}/><ul>{selection.sources.map(f=><li key={f.name}>{f.name} — {f.size} bytes</li>)}</ul>
       </>}
-      <p>Only the five existing frozen source profiles are supported. No config rewriting or profile inference occurs.
-        This flow accepts no suppression catalogue; a config requiring one yields the engine’s rejection.
-        After assets load, computation is local in a disposable worker. No inputs or outputs are stored by this flow.
-        Downloads may reveal filenames, digests, spans and fingerprints. Inspect before sharing.</p>
+      <p className="field-hint">Files are used exactly as given and compared in this browser; nothing is stored. A configuration that needs a suppression catalogue is rejected here. Downloads may reveal filenames, digests, spans and fingerprints, so check them before sharing.</p>
       <button type="button" className="btn btn-primary" disabled={busy} onClick={start}>Compare catalogue inputs</button>{" "}
-      <button type="button" className="btn" disabled={!busy} onClick={cancel}>Cancel catalogue comparison</button>
+      {busy&&<button type="button" className="btn" onClick={cancel}>Cancel catalogue comparison</button>}
       <p role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert">{error}</p>}
-      {result&&<div><h2>Canonical report body</h2>
+      {result&&<div><h2>{result.status==="rejected"?"The engine could not compare these files":`Comparison done: ${result.pairCount} ${result.pairCount===1?"pair":"pairs"} compared`}</h2>
+        <p>{result.status==="rejected"?"The reason code is below. Check that the first file is a comparison configuration, not Fingerprint’s extraction configuration.":"The report body lists, for each pair, which passages were found. Download it to keep it, or to check it later in Replay report."}</p>
         <p>Status: {result.status}. Rejection: {result.rejection??"none"}. Pairs: {result.pairCount}.</p>
-        <p className="mono" style={{overflowWrap:"anywhere"}}>bodySha256: {result.bodySha256}</p>
-        <p>Body bytes only, not a signed or timestamped record. The pinned WASM API provides no full report provenance-envelope constructor.
-          A failed or insufficient-evidence comparison is not proof that reuse did not occur.</p>
         <button type="button" className="btn" onClick={()=>download(result,result.bytes,"comparison.body.json")}>Download canonical report body</button>{" "}
         {result.candidateCatalogue&&<button type="button" className="btn" onClick={()=>download(result,result.candidateCatalogue!,"candidate.catalogue.json")}>Download built candidate catalogue</button>}
+        <p className="mono" style={{overflowWrap:"anywhere"}}>bodySha256: {result.bodySha256}</p>
         <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"25rem",overflow:"auto"}}>{result.preview}</pre>
         {result.truncated&&<p>Preview truncated to 20,000 characters. The download retains the full exact body bytes.</p>}
       </div>}
     </div>
+    <MatchingNote docsHref="https://github.com/connorburgess/traceweave-shelf/blob/main/docs/catalogue-compare-flow.md" docsLabel="Catalogue comparison docs on GitHub" bodyBytes />
   </section>;
 }

@@ -1,0 +1,64 @@
+name: browser
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # Ubuntu 24.04 blocks the unprivileged user namespaces that Chrome's sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Each suite runs even if an earlier one failed, so one run reports every failure.
+      - name: First run, tabs, hash links, drawer and record focus
+        if: ${{ !cancelled() }}
+        run: node tests/first-run/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Accessibility and input limits
+        if: ${{ !cancelled() }}
+        run: node tests/a11y-limits/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: How matching works page
+        if: ${{ !cancelled() }}
+        run: node tests/testing-page/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Register, cards and Verify (each limit sentence once per screen)
+        if: ${{ !cancelled() }}
+        run: node tests/register-verify/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          SHELF_UX_EVIDENCE_DIR: ${{ runner.temp }}/register-verify
+      - name: Register file selection while signing
+        if: ${{ !cancelled() }}
+        run: node tests/register-verify/browser-signing-selection.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+          SHELF_UX_EVIDENCE_DIR: ${{ runner.temp }}/signing-selection
+      # Without TRACEWEAVE_CLI these three use the pinned WASM under Node as the oracle (tests/support/engine-oracle.mjs).
+      - name: Fingerprint
+        if: ${{ !cancelled() }}
+        run: node tests/fingerprint/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Catalogue comparison
+        if: ${{ !cancelled() }}
+        run: node tests/catalogue-compare/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Replay report
+        if: ${{ !cancelled() }}
+        run: node tests/report-replay/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome

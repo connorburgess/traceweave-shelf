@@ -17,7 +17,7 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
   const hook={exports:{},require:()=>React,...clock};vm.runInNewContext(compile('lib/use-core-job.ts'),hook);
   class FakeWorker{onmessage=null;onerror=null;terminated=0;constructor(){workers.push(this);}postMessage(){}terminate(){this.terminated++;}}
   class FakeURL extends URL{static createObjectURL(){return 'blob:unit';}static revokeObjectURL(){}}
-  const context={exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob,TextEncoder,document:{createElement:()=>({click(){downloads++;}})},...clock};
+  const context={exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:p==='./MatchingNote.cjs'?{MatchingNote:()=>null,DraftBadge:()=>null}:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob,TextEncoder,document:{createElement:()=>({click(){downloads++;}})},...clock};
   vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock-component.tsx')),context);
   const lease=new CoreJobLease();let tree;
   const render=()=>{cursor=0;tree=context.exports[name]({lease});const pending=effects;effects=[];pending.forEach(fn=>fn());};

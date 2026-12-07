@@ -7,24 +7,21 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
+import {engineOracle} from '../support/engine-oracle.mjs';
 const load=createRequire(import.meta.url);
 const root=process.cwd(), evidence=process.env.CATALOGUE_COMPARE_EVIDENCE_DIR;
 function retain(name, data) { if (evidence) { fs.mkdirSync(evidence, {recursive:true}); fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n'); } }
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shelf-catalogue-browser-'));
 const download=path.join(tmp,'downloads');fs.mkdirSync(download);
 const source=path.join(tmp,'case.go');fs.writeFileSync(source,'package main\nfunc Sum(a,b int) int { return a+b }\n');
-const privateDir=path.join(tmp,'private');fs.mkdirSync(privateDir);
-const cli=process.env.TRACEWEAVE_CLI;assert(cli,'Set TRACEWEAVE_CLI');
-const cliEnv={...process.env,TRACEWEAVE_PRIVATE_DIR:privateDir};
-const stamp=JSON.parse(cp.execFileSync(cli,['--version-json'],{env:cliEnv}));fs.writeFileSync(path.join(tmp,'version.json'),JSON.stringify(stamp));
-assert.equal(stamp.stamp,'stamped');assert.equal(stamp.implementation.commit,'dcaa0d42e9de63d23aa113d9306134de9b28942c');
+const oracle=await engineOracle(root,tmp),stamp=oracle.stamp;
 fs.writeFileSync(path.join(tmp,'wasm.cjs'),ts.transpileModule(fs.readFileSync(path.join(root,'src/lib/wasm.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const configs=load(path.join(tmp,'wasm.cjs'));
 const extraction=path.join(tmp,'extract.json'),comparison=path.join(tmp,'compare.json'),reference=path.join(tmp,'reference.json'),candidate=path.join(tmp,'candidate.json');
 fs.writeFileSync(extraction,configs.getExtractionConfigJson('go-tokens'));fs.writeFileSync(comparison,configs.getComparisonConfigJson('go-tokens'));
-cp.execFileSync(cli,['build-catalogue','--config',extraction,'--source',`case.go=${source}`,'--out',reference],{env:cliEnv});
-cp.execFileSync(cli,['build-catalogue','--config',extraction,'--source',`case.go=${source}`,'--out',candidate],{env:cliEnv});
-const expected=path.join(tmp,'expected.body.json');cp.execFileSync(cli,['compare','--config',comparison,'--reference',reference,'--candidate',candidate,'--body-only','--out',expected],{env:cliEnv});
+oracle.buildCatalogue(extraction,[['case.go',source]],reference);
+oracle.buildCatalogue(extraction,[['case.go',source]],candidate);
+const expected=path.join(tmp,'expected.body.json');oracle.compareBody(comparison,reference,candidate,expected);
 const requests=[];
 let failWasm=false;
 let holdWasm=false; const held=[];
@@ -129,6 +126,6 @@ try {
  const large=path.join(tmp,'large.json');fs.writeFileSync(large,Buffer.alloc(4194305));await select('#catalogue-reference',[large]);
  await wait(`document.body.innerText.includes('refused before reading')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download canonical report body')`),false);
- const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,bothPathsDownloadByteEqual:true,candidateDownloadByteEqual:true,bodySha256:cataloguePathSha,untrustedInputRejected:true,invalidSourceIdsEarlyRefused:invalidIds.length,noHtmlElementsInPreview:true,staleDownloadInvalidated:true,oversizeRefused:true,assetLoadCancelled:true,assetFailureAndRetry:true,keyboard:['Enter navigation','Enter Start both paths','Enter body download both paths','Tab+Enter candidate download','Enter Cancel'],limitations:['CDP selection substitutes for OS chooser','No physical device/AT/full keyboard acceptance','Controlled asset delay, not core-phase/timing evidence','Loopback correctness, not network-denial proof'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
+ const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bothPathsDownloadByteEqual:true,candidateDownloadByteEqual:true,bodySha256:cataloguePathSha,untrustedInputRejected:true,invalidSourceIdsEarlyRefused:invalidIds.length,noHtmlElementsInPreview:true,staleDownloadInvalidated:true,oversizeRefused:true,assetLoadCancelled:true,assetFailureAndRetry:true,keyboard:['Enter navigation','Enter Start both paths','Enter body download both paths','Tab+Enter candidate download','Enter Cancel'],limitations:['CDP selection substitutes for OS chooser','No physical device/AT/full keyboard acceptance','Controlled asset delay, not core-phase/timing evidence','Loopback correctness, not network-denial proof'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
  assert.equal(report.exceptions.length,0);retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}

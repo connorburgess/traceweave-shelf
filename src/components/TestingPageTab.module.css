@@ -22,6 +22,8 @@
   .ledger tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); padding: .5rem 0; border-bottom: 1px solid var(--tw-border); }
   .ledger td { min-width: 0; overflow-wrap: anywhere; border: 0; }
   .ledger td:first-child { grid-column: 1 / -1; }
-  .ledger td:nth-child(2)::before { content: "Native exact"; display: block; color: var(--tw-text-muted); font-weight: 600; }
-  .ledger td:nth-child(3)::before { content: "Native normalized"; display: block; color: var(--tw-text-muted); font-weight: 600; }
+  .ledger td:nth-child(2)::before { content: "Exact wording"; display: block; color: var(--tw-text-muted); font-weight: 600; }
+  .ledger td:nth-child(3)::before { content: "With names ignored"; display: block; color: var(--tw-text-muted); font-weight: 600; }
 }
+.small { font-size: 1rem; margin: 1rem 0 .5rem; }
+.testing details summary { cursor: pointer; }
