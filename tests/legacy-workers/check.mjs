@@ -26,11 +26,11 @@ try{
  const {CoreJobLease}=lib('core-job'),wasm=lib('wasm');
  fs.copyFileSync(path.join(root,'public/wasm/tw-wasm.js'),path.join(tmp,'loader.mjs'));
  const {loadTraceweave}=await import(pathToFileURL(path.join(tmp,'loader.mjs')));
- const module=await WebAssembly.compile(fs.readFileSync(path.join(root,'public/wasm/tw_wasm.wasm')));
+ const engineModule=await WebAssembly.compile(fs.readFileSync(path.join(root,'public/wasm/tw_wasm.wasm')));
 
  // Old path: the unchanged pre-worker source, one cached engine on the "main thread".
  const oldSource=cp.execFileSync('git',['show',BASELINE+':src/lib/wasm.ts'],{cwd:root,encoding:'utf8'});
- const oldContext={exports:{},window:{},TextDecoder,require:p=>{assert.equal(p,'/wasm/tw-wasm.js');return {loadTraceweave:async()=>loadTraceweave(module)};}};
+ const oldContext={exports:{},window:{},TextDecoder,require:p=>{assert.equal(p,'/wasm/tw-wasm.js');return {loadTraceweave:async()=>loadTraceweave(engineModule)};}};
  vm.runInNewContext(transpile(oldSource),oldContext);
  const old=oldContext.exports;
  const settle=async fn=>{try{return {result:await fn()};}catch(e){return {error:e instanceof Error||e?.message!==undefined?e.message:'non-error'};}};
@@ -38,7 +38,7 @@ try{
  // New path: the real worker module, a fresh engine per job as in the browser.
  async function viaWorker(file,data){
   const messages=[],context={exports:{},Error,TextDecoder,TextEncoder,Uint8Array,postMessage:m=>messages.push(m),
-   require:p=>p==='/wasm/tw-wasm.js'?{loadTraceweave:async()=>loadTraceweave(module)}:load(path.resolve(tmp,'workers',p))};
+   require:p=>p==='/wasm/tw-wasm.js'?{loadTraceweave:async()=>loadTraceweave(engineModule)}:load(path.resolve(tmp,'workers',p))};
   vm.runInNewContext(compile('workers/'+file),context);
   await context.onmessage({data:{...data,coreOperationId:1,coreObserve:false}});
   assert.equal(messages.length,1);
