@@ -230,11 +230,11 @@ try {
   await key('ArrowRight');
   assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Register');
   await key('End');
-  assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Testing page');
+  assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Replay report');
   await key('ArrowRight');
   assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Shelf');
   await key('ArrowLeft');
-  assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Testing page');
+  assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Replay report');
   await key('Home');
   assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Shelf');
 
@@ -246,6 +246,10 @@ try {
   await wait(`!!document.querySelector('[role="dialog"][aria-modal="true"]')`);
   assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Close drawer');
   await shot('desktop-1280x720-keys-drawer');
+
+  // Trust settings sit in a collapsed advanced section; open it so its controls are reachable.
+  await evaluate(`document.querySelector('[role="dialog"] details.drawer-advanced').open = true`);
+  await delay(50);
 
   // Shift+Tab from first focusable element inside drawer must wrap to last focusable element inside drawer
   await key('Tab', 'Tab', 8); // shiftKey = 8
