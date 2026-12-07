@@ -23,4 +23,5 @@ jobs:
       - run: npm run test:legacy-workers
       - run: npm run test:web6-core
       - run: node tests/web6-core/review-regressions.mjs
+      - run: node tests/plain-summary/check.mjs
       - run: node tests/register-verify/check.mjs

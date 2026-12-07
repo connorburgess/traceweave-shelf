@@ -6,6 +6,7 @@ import { CATALOGUE_LIMIT, CONFIG_LIMIT, checkDocument } from "@/lib/catalogue-co
 const initial:ReplayFiles={kind:"body",loaded:null,config:null,reference:null,candidate:null,suppression:null};
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
+import { DraftBadge, MatchingNote } from "./MatchingNote";
 export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   const [selection,setSelection]=useState<ReplayFiles>(initial);
   const [result,setResultState]=useState<ReplayResult|null>(null);
@@ -34,33 +35,41 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   </div>;}
   function download(){const result=currentResult.current;if(!canDownload() || !result)return;const url=URL.createObjectURL(new Blob([result.bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="replayed.body.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   return <section aria-labelledby="replay-title">
-    <div className="section-header"><div><h1 className="section-title" id="replay-title">Replay report</h1>
-      <p className="section-lead">Experimental draft. Check whether your catalogues and configuration reproduce a saved report’s body digest.
-        A fingerprint or a match is not proof of ownership, authorship or copying. A catalogue made today says nothing about when the content existed; timestamped, signed records are M4.</p>
+    <div className="section-header"><div><h1 className="section-title" id="replay-title">Replay report<DraftBadge /></h1>
+      <p className="section-lead">Check that a saved comparison report can be reproduced: give the same configuration and catalogues, and Shelf re-runs the comparison and tells you whether the result is identical.</p>
     </div></div>
     <div className="panel">
+      <h2 style={{ marginTop: 0, fontSize: "1rem" }}>Files you need</h2>
+      <ul style={{ fontSize: "0.88rem" }}>
+        <li><strong>The saved report</strong>: for example the report body downloaded from Catalogue comparison.</li>
+        <li><strong>The comparison configuration</strong> used for that report. For Go-profile code, Shelf ships one:{" "}
+          <a href="/testing-fixtures/config/comparison-config.json" download="comparison-config.json">download the comparison configuration (Go)</a>.
+          Fingerprint&rsquo;s &ldquo;exact configuration&rdquo; file is the extraction configuration, not this one.</li>
+        <li><strong>The reference and candidate catalogues</strong> that were compared, from Fingerprint.</li>
+        <li><strong>A suppression catalogue</strong>, only if the original comparison used one.</li>
+      </ul>
       <label className="field-label" htmlFor="replay-kind">Existing input format</label>
       <select className="input" id="replay-kind" disabled={busy} value={selection.kind} onChange={e=>{invalidate();setSelection({...initial,kind:e.target.value as ReplayFiles["kind"]});}}>
         <option value="body">Canonical report body (no provenance envelope)</option><option value="report">Full report document (body and provenance)</option>
       </select>
-      <p>The engine strictly validates the selected format before replay. Full-report validation checks schema, body rules and provenance digest consistency; it does not authenticate the claimed producer or time. Document bytes are not compared. Body-only input must already use the canonical serialization.</p>
+      <p className="field-hint">Pick &ldquo;Canonical report body&rdquo; for a file downloaded from Shelf. Reports and catalogues up to 4 MB each, configuration up to 64 KB.</p>
       {field("loaded","Existing report or canonical body")}{field("config","Comparison configuration (exact bytes)")}
       {field("reference","Reference catalogue (exact bytes)")}{field("candidate","Candidate catalogue (exact bytes)")}
       {field("suppression","Suppression catalogue (optional; required when the original used one)")}
-      <p>To clear suppression, clear its file selection or change format and reselect inputs. A missing or changed dependency cannot reproduce its original input digest; the recomputed engine body may be rejected. A rejected body can itself reproduce.</p>
-      <p>Limits: loaded report/body 4,194,304 bytes; each catalogue 4,194,304 bytes and 1,000 entries; config 65,536 bytes; all replay inputs together 8,388,608 bytes. Recomputed body cap 8,388,608 bytes, checked after construction. These are implementation caps, not frozen WEB.6 budgets.</p>
-      <p>After engine assets load, replay runs locally in a disposable worker. This flow stores no inputs or outputs. It does not re-extract or verify original source bytes, reproduce the claimed historical build, verify signatures, establish trust or verify timestamps. Use Verify registration for the separate registration-signature flow. A failed or insufficient-evidence comparison is not proof that reuse did not occur.</p>
+      <p className="field-hint">If any file differs from the original, the result will not reproduce. Replay runs in this browser and stores nothing. It does not check signatures, who made the report, or when; for registrations, use Verify registration.</p>
       <button className="btn btn-primary" type="button" disabled={busy} onClick={start}>Replay comparison</button>{" "}
-      <button className="btn" type="button" disabled={!busy} onClick={cancel}>Cancel replay</button>
+      {busy&&<button className="btn" type="button" onClick={cancel}>Cancel replay</button>}
       <p role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert">{error}</p>}
       {result&&<div><h2>{result.reproduced?"Digest reproduced":"Digest mismatch"}</h2>
+        <p><strong>{result.reproduced?"These files reproduce the saved report exactly.":"These files do not reproduce the saved report: at least one file differs from the original, or the report was changed."}</strong></p>
         <p>Recomputed engine status: {result.status}. Rejection: {result.rejection??"none"}. Digest equality is separate from comparison status.</p>
-        <p className="mono" style={{overflowWrap:"anywhere"}}>Validated loaded bodySha256: {result.expectedDigest}<br/>Recomputed bodySha256: {result.actualDigest}</p>
         <p>Download exact recomputed body bytes only, with no new provenance envelope. Reports can reveal filenames, digests, spans and fingerprints; inspect before sharing.</p>
         <button className="btn" type="button" onClick={download}>Download recomputed body</button>
+        <p className="mono" style={{overflowWrap:"anywhere"}}>Validated loaded bodySha256: {result.expectedDigest}<br/>Recomputed bodySha256: {result.actualDigest}</p>
         <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:"25rem",overflow:"auto"}}>{result.preview}</pre>
         {result.truncated&&<p>Preview truncated to 20,000 characters. Download retains the full exact body bytes.</p>}
       </div>}
     </div>
+    <MatchingNote docsHref="https://github.com/connorburgess/traceweave-shelf/blob/main/docs/report-replay-flow.md" docsLabel="Replay report docs on GitHub" bodyBytes />
   </section>;
 }

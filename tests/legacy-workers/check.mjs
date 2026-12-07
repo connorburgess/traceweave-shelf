@@ -21,7 +21,7 @@ function compile(file){return transpile(fs.readFileSync(path.join(root,'src',fil
 const json=v=>JSON.stringify(v);
 try{
  fs.mkdirSync(path.join(tmp,'lib'));
- for(const name of ['core-observation','core-job','wasm','input-limits','verification-summary','crypto'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
+ for(const name of ['core-observation','core-job','wasm','input-limits','verification-summary','crypto','testing-page'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
  const lib=name=>load(path.join(tmp,'lib',name+'.cjs'));
  const {CoreJobLease}=lib('core-job'),wasm=lib('wasm');
  fs.copyFileSync(path.join(root,'public/wasm/tw-wasm.js'),path.join(tmp,'loader.mjs'));
@@ -101,7 +101,8 @@ try{
   const hook={exports:{},require:()=>React,...clock};vm.runInNewContext(hookSource,hook);
   class FakeWorker{onmessage=null;onerror=null;terminated=0;sent=[];constructor(url){this.url=String(url);state.workers.push(this);}postMessage(v){this.sent.push(v);}terminate(){this.terminated++;}}
   const modules={'react':{...React,default:React},'react/jsx-runtime':{jsx:(tag,p)=>({tag,props:p}),jsxs:(tag,p)=>({tag,props:p})},'@/lib/use-core-job':hook.exports,
-   '@/lib/wasm':wasm,'@/lib/input-limits':lib('input-limits'),'@/lib/verification-summary':lib('verification-summary'),'./Icons.cjs':{ArrowUpRightIcon:()=>null},'./LimitsBlock.cjs':{LimitsBlock:()=>null}};
+   '@/lib/wasm':wasm,'@/lib/input-limits':lib('input-limits'),'@/lib/verification-summary':lib('verification-summary'),'./Icons.cjs':{ArrowUpRightIcon:()=>null},'./LimitsBlock.cjs':{LimitsBlock:()=>null},
+   '@/lib/testing-page':lib('testing-page'),'./MatchingNote.cjs':{MatchingNote:()=>null,DraftBadge:()=>null}};
   const context={exports:{},require:p=>{assert(Object.hasOwn(modules,p),'unexpected import '+p);return modules[p];},Worker:FakeWorker,URL,TextEncoder,Promise,...clock};
   vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock/src/components/'+name+'.tsx')),context);
   const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
