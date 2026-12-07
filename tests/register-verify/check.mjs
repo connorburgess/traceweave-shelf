@@ -88,7 +88,7 @@ try{
  byId('reg-subject').props.onChange({target:{value:'valid.png'}});find(n=>n.tag==='form').props.onChange();render();assert.equal(byId('reg-subject').props['aria-invalid'],false);assert(!byId('reg-subject-error'));counts.component++;
  fail=true;await find(n=>n.tag==='form').props.onSubmit({preventDefault(){}});render();assert(txt(tree).includes('Synthetic signer failure'));fail=false;await find(n=>n.tag==='form').props.onSubmit({preventDefault(){}});render();assert.equal(ensureCalls,2);assert.equal(created.length,1);assert.equal(created[0].subjectName,'valid.png');assert.equal(created[0].title,screenshotName.slice(0,-4));assert(!txt(tree).includes('Synthetic signer failure'));counts.component++;
  // After signing: saved notice, back-up prompt, one limits block, record text kept but collapsed.
- assert(txt(tree).includes('Saved to your Shelf'));assert(find(n=>n.tag==='button'&&txt(n).trim()==='View on Shelf'));assert(txt(tree).includes('Back up your key.'));
+ assert(txt(tree).includes('Saved to your Shelf'));assert.equal(find(n=>n.props?.card&&'unsigned' in n.props).props.unsigned,false);assert(find(n=>n.tag==='button'&&txt(n).trim()==='View on Shelf'));assert(txt(tree).includes('Back up your key.'));
  assert(!find(n=>n.tag==='button'&&/bundle\.json|HTML embed|Open in Verify/.test(txt(n))),'success area repeats no card action');
  const recordDetails=find(n=>n.tag==='details'&&txt(n).includes('Record text'));assert(recordDetails);assert(!recordDetails.props.open);assert(txt(recordDetails).includes(recordText));
  limitsOnce('Register after signing');lastBackupAt='2026-12-01T00:00:00Z';render();assert(!txt(tree).includes('Back up your key.'));lastBackupAt=null;counts.component++;
@@ -101,6 +101,21 @@ try{
  await find(n=>n.tag==='input'&&n.props.type==='file').props.onChange({target:{files:[{name:'My File.TXT',type:'text/plain',arrayBuffer:async()=>Uint8Array.from(artifact).buffer}]}});await new Promise(r=>setImmediate(r));render();
  find(n=>n.tag==='button'&&txt(n)==='Paste text').props.onClick();render();byId('reg-title').props.onChange({target:{value:'Rain Poem'}});render();assert.equal(byId('reg-subject').props.value,'rain-poem.txt');
  byId('reg-subject').props.onChange({target:{value:'my-poem.txt'}});render();byId('reg-title').props.onChange({target:{value:'Rain Poem 2'}});render();assert.equal(byId('reg-subject').props.value,'my-poem.txt');counts.component++;
+ // Insert sample text keeps the user's own title-based name, and a name they typed; the card stays an unsigned preview.
+ const previewCard=()=>find(n=>n.props?.card&&'unsigned' in n.props);
+ find(n=>n.tag==='button'&&txt(n)==='Drop or pick file').props.onClick();render();
+ await find(n=>n.tag==='input'&&n.props.type==='file').props.onChange({target:{files:[{name:'My File.TXT',type:'text/plain',arrayBuffer:async()=>Uint8Array.from(artifact).buffer}]}});await new Promise(r=>setImmediate(r));render();
+ find(n=>n.tag==='button'&&txt(n)==='Paste text').props.onClick();render();byId('reg-title').props.onChange({target:{value:'Rain Poem'}});render();assert.equal(byId('reg-subject').props.value,'rain-poem.txt');
+ find(n=>n.tag==='button'&&txt(n)==='Insert sample text').props.onClick();render();assert.equal(byId('reg-title').props.value,'Rain Poem');assert.equal(byId('reg-subject').props.value,'rain-poem.txt');
+ assert.equal(previewCard().props.unsigned,true);
+ find(n=>n.tag==='textarea').props.onChange({target:{value:''}});render();byId('reg-subject').props.onChange({target:{value:'mine.txt'}});render();
+ find(n=>n.tag==='button'&&txt(n)==='Insert sample text').props.onClick();render();assert.equal(byId('reg-subject').props.value,'mine.txt');counts.component++;
+ // The card names no signing key until something has been signed.
+ {const cardModule={exports:{},require:p=>p==='react'?{useState:v=>[v,()=>{}],useMemo:fn=>fn()}:p==='react/jsx-runtime'?jsxRuntime:p==='@/lib/crypto'?{buildReferenceMatrix:()=>[],concreteFormworkFromRef:()=>({jointX:0,tieLeftX:0,tieRightX:0,ticks:[]})}:p==='@/lib/embed'?{buildStaticHtmlEmbed:()=>'',cardFixedRecordLine:()=>'fixed line',cardAiUseLine:()=>null}:p==='@/lib/storage'?{mediaCategoryLabel:()=>'Writing',specimenImageForCategory:()=>'/x.png'}:{}};
+  vm.runInNewContext(compile('components/ConcreteCard.tsx'),cardModule);
+  const card={...previewCard().props.card,keyid:'local-key-pending'};
+  const unsignedText=txt(cardModule.exports.ConcreteCard({card,unsigned:true,showActions:false}));assert(!unsignedText.includes('Signed by key'));assert(!unsignedText.includes('local-key-pending'));assert(unsignedText.includes('Not signed yet'));
+  assert(txt(cardModule.exports.ConcreteCard({card:{...card,keyid:'abc'},showActions:false})).includes('Signed by key abc'));counts.component++;}
  // Existing signing implementation vs exact published source, same fixed public
  // test key + deterministic test-only nonce: canonical signed bundle byte equality.
  const oldCrypto=cp.execFileSync('git',['show','5a9d168:src/lib/crypto.ts'],{cwd:root,encoding:'utf8'});

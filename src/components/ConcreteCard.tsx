@@ -10,6 +10,8 @@ import { ArrowUpRightIcon, CopyIcon, DownloadIcon } from "./Icons";
 interface ConcreteCardProps {
   card: ShelfCard;
   showActions?: boolean;
+  /** Register's preview before signing: no key has signed anything yet. */
+  unsigned?: boolean;
   isInspected?: boolean;
   onInspect?: (card: ShelfCard) => void;
   onVerify?: (card: ShelfCard) => void;
@@ -19,6 +21,7 @@ interface ConcreteCardProps {
 export function ConcreteCard({
   card,
   showActions = true,
+  unsigned = false,
   isInspected = false,
   onInspect,
   onVerify,
@@ -65,7 +68,9 @@ export function ConcreteCard({
       : card.timeStatus === "single-source" && card.notAfterUtc
         ? `claimed no later than ${card.notAfterUtc} (one time source)`
         : "time not proved";
-  const claimText = `Signed by key ${card.keyid} · ${timeText} · not checked here`;
+  const claimText = unsigned
+    ? "Not signed yet · your key signs it when you register"
+    : `Signed by key ${card.keyid} · ${timeText} · not checked here`;
 
   return (
     <article className="concrete-card" aria-label={`Registration card for ${card.title}`}>
@@ -131,7 +136,7 @@ export function ConcreteCard({
       <div className="concrete-slab-lower">
         <div className="concrete-lower-grid">
           <div>
-            <div className="concrete-fixed-line" title={fixedLine}>{claimText}</div>
+            <div className="concrete-fixed-line" title={unsigned ? undefined : fixedLine}>{claimText}</div>
             <div
               className="concrete-ref"
               title="Reference: a short name for this record. Share it so others can find and check the record."

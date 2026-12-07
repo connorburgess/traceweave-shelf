@@ -450,7 +450,8 @@ export function RegisterTab({
                   if (signingGuard.current) return;
                   setTextInput(DEFAULT_SAMPLE_TEXT);
                   if (!title) setTitle("Archival Note");
-                  if (!subjectName || !subjectEdited) setSubjectName("archival-note.txt");
+                  // Keep a name the user typed, and one that follows a title they already gave.
+                  if (!subjectName || !subjectEdited) setSubjectName(labelFromTitle(title || "Archival Note"));
                   setMediaCategory("writing");
                 }}
               >
@@ -764,6 +765,7 @@ export function RegisterTab({
               <ConcreteCard
                 card={previewCard}
                 showActions={Boolean(createdCard)}
+                unsigned={!createdCard}
                 onVerify={createdCard ? onVerifyCard : undefined}
               />
             </div>
