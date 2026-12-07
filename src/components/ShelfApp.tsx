@@ -74,16 +74,18 @@ export function ShelfApp() {
   // between tabs. The first arrow-key move away from a tab adds one entry and later arrow
   // moves replace it, so Back returns to the tab the arrows started from. No hash already
   // means Shelf, so going to Shelf from there replaces it.
-  const rovingEntry = useRef(false);
+  // The entry an arrow run added is marked in history.state, so Back, Forward and
+  // activation end the run without any extra component state.
   const selectTab = (tab: TabId, via: "activate" | "arrow" = "activate") => {
     setActiveTab(tab);
     const hash = hashForTab(tab);
     const current = window.location.hash;
     if (current !== hash) {
-      if ((via === "arrow" && rovingEntry.current) || (current === "" && tab === "shelf")) window.history.replaceState(null, "", hash);
-      else window.history.pushState(null, "", hash);
-      rovingEntry.current = via === "arrow";
-    } else if (via === "activate") rovingEntry.current = false;
+      const state = via === "arrow" ? { tabArrowRun: true } : null;
+      const inArrowRun = (window.history.state as { tabArrowRun?: boolean } | null)?.tabArrowRun === true;
+      if ((via === "arrow" && inArrowRun) || (current === "" && tab === "shelf")) window.history.replaceState(state, "", hash);
+      else window.history.pushState(state, "", hash);
+    }
     window.scrollTo(0, 0);
   };
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
@@ -134,10 +136,7 @@ export function ShelfApp() {
     const onHistory = () => {
       const hash = window.location.hash;
       const tab = hash === "" ? "shelf" : tabFromHash(hash);
-      if (!tab) return;
-      // Back or Forward ends an arrow-key run; the next arrow move adds its own entry.
-      rovingEntry.current = false;
-      if (tab === activeTab) return;
+      if (!tab || tab === activeTab) return;
       setActiveTab(tab);
       window.scrollTo(0, 0);
     };
