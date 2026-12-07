@@ -246,7 +246,8 @@ export function VerifyTab({
   };
 
   const summary = result ? summarizeVerification(result.verification) : null;
-  const failure = error ? describeVerificationError(error) : null;
+  // A current result wins; an error with no result is the verifier's answer.
+  const failure = error && !result ? describeVerificationError(error) : null;
   // A sample card's bundle (as loaded, or as downloaded) is labelled wherever it is checked.
   const trimmedBundle = bundleJson.trim();
   const sampleCard = trimmedBundle
@@ -467,6 +468,28 @@ export function VerifyTab({
               <div className="error-feedback">
                 <span>{inputError}</span>
                 <button type="button" className="btn btn-sm" onClick={() => setInputError(null)}>
+                  Dismiss error
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && result && (
+            // E.g. another check is still running: the result shown is unchanged.
+            <div
+              role="alert"
+              style={{
+                padding: "0.65rem 0.85rem",
+                border: "1px solid var(--tw-mismatch)",
+                borderRadius: "var(--tw-radius-md)",
+                background: "var(--tw-mismatch-bg)",
+                color: "var(--tw-mismatch)",
+                fontSize: "0.84rem",
+              }}
+            >
+              <div className="error-feedback">
+                <span>{error}</span>
+                <button type="button" className="btn btn-sm" onClick={() => setError(null)}>
                   Dismiss error
                 </button>
               </div>
