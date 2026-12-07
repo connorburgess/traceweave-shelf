@@ -419,6 +419,8 @@ export function RegisterTab({
                 if (signingGuard.current) return;
                 setInputMode("file");
                 setCreatedCard(null);
+                // Paste text may have replaced the label; restore the loaded file's unless the user edited it.
+                if (!subjectEdited && fileBytes && originalFilename) setSubjectName(suggestSubjectLabel(originalFilename));
               }}
             >
               Drop or pick file
