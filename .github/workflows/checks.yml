@@ -18,10 +18,28 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run test:legacy-workers
-      - run: npm run test:web6-core
-      - run: node tests/web6-core/review-regressions.mjs
-      - run: node tests/plain-summary/check.mjs
-      - run: node tests/register-verify/check.mjs
+      # Each check runs even if an earlier one failed, so one run reports every failure.
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - if: ${{ !cancelled() }}
+        run: npm run lint
+      - if: ${{ !cancelled() }}
+        run: npm run test:legacy-workers
+      - if: ${{ !cancelled() }}
+        run: npm run test:web6-core
+      - if: ${{ !cancelled() }}
+        run: node tests/web6-core/review-regressions.mjs
+      - if: ${{ !cancelled() }}
+        run: node tests/plain-summary/check.mjs
+      - if: ${{ !cancelled() }}
+        run: node tests/register-verify/check.mjs
+      - if: ${{ !cancelled() }}
+        run: node tests/register-verify/signing-selection.mjs
+      - if: ${{ !cancelled() }}
+        run: npm run test:testing-page
+      - if: ${{ !cancelled() }}
+        run: npm run test:testing-operations
+      - if: ${{ !cancelled() }}
+        run: npm run test:a11y-limits
+      # tests/fingerprint, tests/catalogue-compare and tests/report-replay check.mjs compare the WASM
+      # with the stamped native CLI byte for byte. CI has no CLI; run them where TRACEWEAVE_CLI is set.
