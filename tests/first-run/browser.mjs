@@ -266,7 +266,7 @@ try {
   const panel = await evaluate(`document.querySelector('.record-panel').innerText.replace(/\\s+/g, ' ')`);
   assert(panel.includes('Sample record — fictional work'));
   for (const sentence of LIMIT_SENTENCES) {
-    assert.equal(panel.split(sentence).length - 1 >= 1, true, `limits sentence kept: ${sentence}`);
+    assert.equal(panel.split(sentence).length - 1, 1, `limits sentence visible once: ${sentence}`);
   }
   await shot('desktop-record-panel');
   await key('Escape');

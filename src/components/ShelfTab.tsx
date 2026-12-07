@@ -358,15 +358,18 @@ export function ShelfTab({
 
           <div className="workbench-grid">
             <div>
-              <div className="field-label">
-                Record text{" "}
-                <span className="mono record-code-label">§11 allow-list rendering</span>
-              </div>
-              <pre className="render-pre">{inspectedCard.renderedText}</pre>
-              <p className="field-hint">
-                This text was produced when the record was made. Where it says the file
-                matches, it means the file used at that time; no file is checked on this screen.
-              </p>
+              {/* Collapsed like Register's, so the limits below are the only visible copy on this screen. */}
+              <details className="verification-details verification-record">
+                <summary>
+                  Record text{" "}
+                  <span className="mono record-code-label">§11 allow-list rendering</span>
+                </summary>
+                <pre className="render-pre">{inspectedCard.renderedText}</pre>
+                <p className="field-hint">
+                  This text was produced when the record was made. Where it says the file
+                  matches, it means the file used at that time; no file is checked on this screen.
+                </p>
+              </details>
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem", minWidth: 0 }}>
@@ -407,9 +410,12 @@ export function ShelfTab({
                     </button>
                   </div>
                 </div>
-                <pre className="render-pre" style={{ maxHeight: "190px", overflow: "auto" }}>
-                  {buildStaticHtmlEmbed(inspectedCard)}
-                </pre>
+                <details className="verification-details">
+                  <summary>Badge HTML</summary>
+                  <pre className="render-pre" style={{ maxHeight: "190px", overflow: "auto" }}>
+                    {buildStaticHtmlEmbed(inspectedCard)}
+                  </pre>
+                </details>
               </div>
 
               <LimitsBlock />
