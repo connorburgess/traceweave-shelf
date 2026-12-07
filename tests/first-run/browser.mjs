@@ -276,7 +276,20 @@ try {
   await load(origin + '/');
   assert.equal(await evaluate(`!!document.querySelector('.key-notice')`), false);
 
-  // 7. No request left the local origin.
+  // 7. Footer maintainer wordmark matches traceweave.org and links to seatbeltlabs.com.
+  const mark = await evaluate(`(async () => {
+    const a = document.querySelector('footer a.seatbelt-wordmark');
+    await document.fonts.ready;
+    const st = getComputedStyle(a);
+    return { href: a.href, text: a.textContent.trim(), weight: st.fontWeight, family: st.fontFamily, loaded: document.fonts.check('800 16px Archivo') };
+  })()`);
+  assert.equal(mark.href, 'https://seatbeltlabs.com/');
+  assert.equal(mark.text, 'SEATBELT LABS');
+  assert.equal(mark.weight, '800');
+  assert(mark.family.startsWith('Archivo'), mark.family);
+  assert(mark.loaded, 'Archivo 800 served from this origin');
+
+  // 8. No request left the local origin.
   const foreign = requests.filter((u) => !u.startsWith(origin + '/') && !/^(data|blob|about):/.test(u));
   assert.deepEqual(foreign, [], 'requests to other origins');
   assert.equal(exceptions.length, 0, `Runtime exceptions: ${JSON.stringify(exceptions)}`);

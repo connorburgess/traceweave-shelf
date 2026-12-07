@@ -524,15 +524,9 @@ export function ShelfApp() {
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
-            <a
-              href="https://seatbelt.dev"
-              target="_blank"
-              rel="noreferrer"
-              className="seatbelt-badge"
-              style={{ textDecoration: "none" }}
-            >
-              <span className="seatbelt-dot" aria-hidden="true" />
+          <div style={{ display: "flex", alignItems: "baseline", gap: "0.65rem 1rem", flexWrap: "wrap" }}>
+            {/* Same wordmark markup and treatment as the traceweave.org footer. */}
+            <a href="https://seatbeltlabs.com" rel="noopener noreferrer" className="seatbelt-wordmark">
               SEATBELT LABS
             </a>
             <span>© 2026 Seatbelt Labs · Traceweave Shelf · Open, non-commercial, independent.</span>
