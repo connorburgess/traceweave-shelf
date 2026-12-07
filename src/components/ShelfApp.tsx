@@ -67,7 +67,9 @@ function hashForTab(tab: TabId): string {
 export function ShelfApp() {
   const [coreLease]=useState(()=>new CoreJobLease());
   const [activeTab, updateActiveTab] = useState<TabId>("shelf");
-  const setActiveTab=(tab:TabId)=>{if(tab!==activeTab){coreLease.cancelActive();setRegisterPromptShown(false);}updateActiveTab(tab);};
+  // After a registration, Register shows its own back-up prompt; the one-time notice waits until the user leaves.
+  const [registerPromptShown, setRegisterPromptShown] = useState(false);
+  const setActiveTab=(tab:TabId)=>{if(tab!==activeTab)coreLease.cancelActive();if(tab!==activeTab)setRegisterPromptShown(false);updateActiveTab(tab);};
   // Tab changes from the UI also add a history entry, so Back and Forward move between tabs.
   const selectTab = (tab: TabId) => {
     setActiveTab(tab);
@@ -82,8 +84,6 @@ export function ShelfApp() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [keyNoticeDismissed, setKeyNoticeDismissed] = useState(true);
-  // After a registration, Register shows its own back-up prompt; the one-time notice waits until the user leaves.
-  const [registerPromptShown, setRegisterPromptShown] = useState(false);
 
   const [cards, setCards] = useState<ShelfCard[]>([]);
   const [keys, setKeys] = useState<LocalSigningKey[]>([]);
