@@ -501,6 +501,8 @@ export function ShelfApp() {
               onEnsureKey={handleEnsureKey}
               onCardCreated={handleCardCreated}
               onVerifyCard={handleVerifyCard}
+              onViewShelf={() => selectTab("shelf")}
+              onOpenKeys={() => setDrawerOpen(true)}
             />
           )}
 
