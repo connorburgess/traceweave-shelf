@@ -11,7 +11,7 @@ Traceweave is experimental. Formats and results may change as the specification 
 - **Register** a file or pasted text. Shelf hashes the exact bytes and signs a record of them with a key held in your browser. You can add a creation time and an AI-use note if you want; both are your own claims, and nothing checks them. Shelf saves a card for the registration and lets you download it as a `.bundle.json` file.
 - **Keep a Shelf** of your registration cards. Each card names the content by its digest and carries a portable `tw1-` reference.
 - **Verify a registration** bundle, with or without the original file. Shelf reports each check separately: whether the record is well formed, whether the signature is valid, whether you trust the signing key, whether the file matches, and whether there is any external time evidence.
-- **Fingerprint** source files to build a catalogue. Supported formats are Go, Rust, TypeScript, Python and plain text.
+- **Fingerprint** source files to build a catalogue. Supported formats are Go (`.go`), Rust (`.rs`), TypeScript (`.ts` only, not `.tsx`), Python (`.py`) and plain text (`.txt`).
 - **Compare** two pieces of text, two catalogues, or a catalogue against new files. Shelf shows the shared regions and lets you download the comparison report.
 - **Replay a report** to check whether the same inputs still produce exactly the same comparison result.
 - **Try the testing page**. Run a set of sample Go edits (reformatting, renaming, reordering, copied fragments, deliberate evasion) and see what the fingerprinting catches and what it misses, including its known misses.
@@ -19,10 +19,11 @@ Traceweave is experimental. Formats and results may change as the specification 
 ## Your data
 
 - Files and text are processed in your browser by the Traceweave engine, compiled to WebAssembly. They are not uploaded, and Shelf keeps no server copy.
-- Your signing keys, cards, trusted-key list and settings are kept in this browser's local storage. Clearing your browser data deletes them.
+- Your signing keys, cards, trusted-key list and settings are kept in this browser's local storage. Private signing keys are stored there **unencrypted**. Clearing your browser data deletes them.
 - Cards keep pasted and sample text, but not the bytes of files you registered.
-- Backups are plain JSON files that include your **private signing keys unencrypted**. Store them like a password.
+- Backups are plain JSON files that include your **private signing keys unencrypted** and any pasted text kept on your cards. Store them like a password.
 - The page and its engine must load over the network before Shelf can work.
+- Size limits: 16 MiB per registered file, 1 MiB of pasted text, 1 MiB per fingerprinted source file (up to 32 files, 8 MiB in total), and 4 MiB per catalogue or report.
 
 ## What a result does and does not show
 
