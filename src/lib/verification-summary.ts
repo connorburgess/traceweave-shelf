@@ -101,6 +101,14 @@ export function describeVerificationError(message: string): VerificationFailure 
   if (hasCode(message, "possession-mismatch")) {
     return {headline: "The file does not match this record", detail: "The supplied file does not match the signed file commitment. Choose the exact original file, or clear it to check the bundle without a file.", code: message};
   }
+  // Shelf itself could not run the check (assets failed to load, or another job holds the engine).
+  // That says nothing about the record, so it must not read as a damaged record.
+  if (message.startsWith("Another core job is active")) {
+    return {headline: "The check did not start", detail: "Another check is still running in Shelf. Cancel it or wait for it to finish, then try again. This record has not been checked.", code: message};
+  }
+  if (message.startsWith("Worker or engine assets failed") || message.startsWith("Core job failed to start")) {
+    return {headline: "The check could not run", detail: "Shelf could not load its verifier in this browser, so this record has not been checked. Reload the page and try again.", code: message};
+  }
   return {headline: "This record could not be checked", detail: "The file is not a complete Traceweave record, or it is damaged. Do not rely on it. The exact reason is under Technical details.", code: message};
 }
 

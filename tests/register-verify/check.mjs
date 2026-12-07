@@ -56,6 +56,9 @@ try{
   ['possession-mismatch','The file does not match this record','exact original file'],
   ['tsa-signature-invalid','This record could not be checked','Do not rely on it'],
   ['unknown-error','This record could not be checked','Do not rely on it'],
+  ['Worker or engine assets failed; no output available. Check asset availability before retrying.','The check could not run','has not been checked'],
+  ['Core job failed to start.','The check could not run','has not been checked'],
+  ['Another core job is active. Cancel it before starting a new one.','The check did not start','has not been checked'],
  ]){const d=describeVerificationError(code);assert.equal(d.headline,headline);assert(d.detail.includes(phrase));assert.equal(d.code,code);assert.equal(explainVerificationError(code),d.detail);assert(!d.detail.startsWith(code));counts.summary++;}
  for(const code of ['constructor','__proto__','future-trust']){const v=structuredClone(base);v.outcomes.signerTrust[0].outcome=code;assert(summarizeVerification(v).rows.some(r=>r.outcome==='Key trust not established'));counts.summary++;}
  const reordered=structuredClone(base);reordered.outcomes.signatures=[{index:8,keyid:'b',outcome:'valid'},{index:2,keyid:'a',outcome:'valid'}];reordered.outcomes.signerTrust=[{index:2,outcome:'trusted'},{index:8,outcome:'untrusted'}];const rr=summarizeVerification(reordered).rows;assert.equal(rr.find(r=>r.label==='Key trust 9').outcome,'Not trusted by local policy');assert.equal(rr.find(r=>r.label==='Key trust 3').outcome,'Trusted by local policy');counts.summary++;
