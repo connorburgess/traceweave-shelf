@@ -69,7 +69,8 @@ export function summarizeVerification(result: VerificationResultJson) {
     headline = `${signatureWord} valid; review the file checks`;
     lead = "The record is signed, but a file check could not be completed. See the rows below.";
   }
-  if (result.simulated) {
+  // Simulated time only qualifies a positive result; a failed signature or file check keeps its own headline.
+  if (result.simulated && allValid && !anyInvalid && !anyFailure) {
     headline = "Simulated verification — not external proof";
     lead = "Simulated time fixtures were allowed for testing. This result is not external time proof.";
   }
