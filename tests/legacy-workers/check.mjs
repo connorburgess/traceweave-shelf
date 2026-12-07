@@ -222,6 +222,18 @@ try{
   assert(!lease.busy);assert(tab.page().includes('preloaded record text'));counts.verifyTab++;
  }
  {
+  // A trust-policy change during the preloaded check cancels it and checks again under the new policy.
+  const lease=new CoreJobLease(),props={cards:[],policy:testPolicy,preloadedCard:card,lease},tab=mount('VerifyTab',props);const {state}=tab;
+  await flush();tab.render();assert.equal(state.workers.length,1);assert(lease.busy);
+  const first=state.workers[0],late=first.onmessage,nextPolicy={trustedKeys:['k'],quorum:2};
+  props.policy=nextPolicy;tab.render();await flush();tab.render();
+  assert.equal(first.terminated,1);assert.equal(state.workers.length,2);assert(lease.busy);
+  assert.equal(state.workers[1].sent[0].policyJson,JSON.stringify(nextPolicy));
+  late({data:{result:verified('old policy record text')}});tab.render();assert(!tab.page().includes('old policy record text'));
+  state.workers[1].onmessage({data:{result:verified('new policy record text')}});tab.render();
+  assert(!lease.busy);assert(tab.page().includes('new policy record text'));counts.verifyTab++;
+ }
+ {
   // Unmount before the preloaded job starts: nothing starts. Unmount during it: cancelled.
   const lease=new CoreJobLease(),tab=mount('VerifyTab',{cards:[],policy:testPolicy,preloadedCard:card,lease});
   tab.unmount();await flush();assert.equal(tab.state.workers.length,0);assert(!lease.busy);
