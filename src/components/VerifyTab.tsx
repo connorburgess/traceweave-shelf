@@ -425,6 +425,8 @@ export function VerifyTab({
                 onClick={() => {
                   setArtifactBytes(null);
                   setArtifactName("");
+                  // A failure is now shown as the result, so clear it with the file it was for.
+                  setError(null);
                 }}
               >
                 Clear original file
