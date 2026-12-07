@@ -204,6 +204,19 @@ try {
   await viewport(1366, 900, false);
   await load(origin + '/');
   assert.equal(await selectedTab(), 'Shelf');
+  // The brand on a bare URL and arrow-key moves replace the current entry; only activation adds one.
+  const startLength = await evaluate('history.length');
+  await evaluate(`document.querySelector('.brand-title').click()`);
+  await wait(`location.hash === '#shelf'`);
+  assert.equal(await evaluate('history.length'), startLength, 'brand on a bare URL adds no entry');
+  await evaluate(`document.querySelector('[role="tab"][aria-selected="true"]').focus()`);
+  await key('ArrowRight');
+  await key('ArrowRight');
+  await wait(`location.hash === '#verify'`);
+  assert.equal(await evaluate('history.length'), startLength, 'arrow-key moves add no entries');
+  await key('Home');
+  await wait(`location.hash === '#shelf'`);
+  assert.equal(await evaluate('history.length'), startLength);
   await evaluate(`${tabByText('Verify registration')}.click()`);
   await wait(`location.hash === '#verify'`);
   await evaluate(`${tabByText('How matching works')}.click()`);

@@ -219,12 +219,17 @@ try {
       rovingZeroCount: tabs.filter(t => t.tabIndex === 0).length,
       hasAriaControls: tabs.every(t => !!t.getAttribute('aria-controls')),
       panelMatches: !!panel && panel.id === active?.getAttribute('aria-controls') && panel.getAttribute('aria-labelledby') === active?.id,
+      groupDescriptions: tabs.map(t => document.getElementById(t.getAttribute('aria-describedby') || '')?.textContent.trim() ?? null),
+      tablistOwnsOnlyTabs: Array.from(document.querySelector('[role="tablist"]').querySelectorAll('[role]')).every(n => ['tab', 'none', 'presentation'].includes(n.getAttribute('role'))),
     };
   })()`);
   assert.equal(tabAttrs.count, 8);
   assert.equal(tabAttrs.rovingZeroCount, 1);
   assert.equal(tabAttrs.hasAriaControls, true);
   assert.equal(tabAttrs.panelMatches, true);
+  // Group labels reach screen readers as each tab's description; the tablist still owns only tabs.
+  assert.deepEqual(tabAttrs.groupDescriptions, ['Your records', 'Your records', 'Your records', 'Find reuse', 'Find reuse', 'Find reuse', 'Advanced', 'Advanced']);
+  assert.equal(tabAttrs.tablistOwnsOnlyTabs, true);
 
   await evaluate(`document.querySelector('[role="tab"][aria-selected="true"]').focus()`);
   await key('ArrowRight');
