@@ -146,6 +146,7 @@ export function VerifyTab({
     checkedPolicy: VerifierPolicy,
     onResult: (out: OfflineVerifyOutput) => void,
     onError: (message: string) => void,
+    onStarted?: () => void,
   ) => {
     const input: OfflineVerifyInput = {
       bundleJson: nextBundleJson,
@@ -158,6 +159,7 @@ export function VerifyTab({
       { ...input },
       onResult,
       onError,
+      onStarted,
     );
   };
 
@@ -184,9 +186,10 @@ export function VerifyTab({
       );
       return;
     }
-    setError(null);
-    setResult(null);
     const checkedPolicy = policy;
+    // A refused start (another job holds the engine) leaves the current result and
+    // state as they are and only shows the small "another job" alert.
+    let started = false;
     startVerify(
       nextBundleJson,
       nextArtifactBytes,
@@ -194,8 +197,13 @@ export function VerifyTab({
       checkedPolicy,
       (out) => setResult({...out, checkedBundle: nextBundleJson, checkedArtifact: nextArtifactBytes, checkedSimulated: nextAllowSim, checkedPolicy}),
       (message) => {
-        setResult(null);
+        if (started) setResult(null);
         setError(message);
+      },
+      () => {
+        started = true;
+        setError(null);
+        setResult(null);
       },
     );
   };
@@ -490,11 +498,19 @@ export function VerifyTab({
               }}
             >
               <div className="error-feedback">
-                <span>{error}</span>
+                <span>
+                  {error.startsWith("Another core job is active")
+                    ? "Another check is already running. Cancel it first, or wait for it to finish."
+                    : describeVerificationError(error).headline}
+                </span>
                 <button type="button" className="btn btn-sm" onClick={() => setError(null)}>
                   Dismiss error
                 </button>
               </div>
+              <details className="verification-details">
+                <summary>Technical details</summary>
+                <pre className="render-pre">{error}</pre>
+              </details>
             </div>
           )}
 

@@ -35,7 +35,7 @@ type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "cata
 
 type TabGroup = "records" | "reuse" | "advanced";
 
-// One flat list keeps the arrow-key order; groups are only visual.
+// One flat list keeps the arrow-key order; each tab's group label is read as its description.
 const WORKSPACE_TABS: Array<{ id: TabId; label: string; hash: string; group: TabGroup }> = [
   { id: "shelf", label: "Shelf", hash: "shelf", group: "records" },
   { id: "register", label: "Register", hash: "register", group: "records" },
@@ -70,11 +70,22 @@ export function ShelfApp() {
   // After a registration, Register shows its own back-up prompt; the one-time notice waits until the user leaves.
   const [registerPromptShown, setRegisterPromptShown] = useState(false);
   const setActiveTab=(tab:TabId)=>{if(tab!==activeTab)coreLease.cancelActive();if(tab!==activeTab)setRegisterPromptShown(false);updateActiveTab(tab);};
-  // Tab changes from the UI also add a history entry, so Back and Forward move between tabs.
-  const selectTab = (tab: TabId) => {
+  // Activating a tab (click, Enter, a link) adds a history entry, so Back and Forward move
+  // between tabs. The first arrow-key move away from a tab adds one entry and later arrow
+  // moves replace it, so Back returns to the tab the arrows started from. No hash already
+  // means Shelf, so going to Shelf from there replaces it.
+  // The entry an arrow run added is marked in history.state, so Back, Forward and
+  // activation end the run without any extra component state.
+  const selectTab = (tab: TabId, via: "activate" | "arrow" = "activate") => {
     setActiveTab(tab);
     const hash = hashForTab(tab);
-    if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    const current = window.location.hash;
+    if (current !== hash) {
+      const state = via === "arrow" ? { tabArrowRun: true } : null;
+      const inArrowRun = (window.history.state as { tabArrowRun?: boolean } | null)?.tabArrowRun === true;
+      if ((via === "arrow" && inArrowRun) || (current === "" && tab === "shelf")) window.history.replaceState(state, "", hash);
+      else window.history.pushState(state, "", hash);
+    }
     window.scrollTo(0, 0);
   };
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
@@ -296,7 +307,7 @@ export function ShelfApp() {
     if (nextIndex === null) return;
     e.preventDefault();
     const nextTab = WORKSPACE_TABS[nextIndex];
-    selectTab(nextTab.id);
+    selectTab(nextTab.id, "arrow");
     const el = tabRefs.current[nextTab.id];
     el?.focus();
     el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -403,7 +414,9 @@ export function ShelfApp() {
             >
               {TAB_GROUPS.map((group) => (
                 <div key={group.id} role="none" className={`nav-group nav-group-${group.id}`}>
-                  <span className="nav-group-label" aria-hidden="true">
+                  {/* A tablist may own only tabs, so the visible label is hidden from the
+                      tree and given to each of its tabs as their description instead. */}
+                  <span id={`tab-group-${group.id}`} className="nav-group-label" aria-hidden="true">
                     {group.label}
                   </span>
                   {WORKSPACE_TABS.map((tab, index) => {
@@ -421,6 +434,7 @@ export function ShelfApp() {
                         role="tab"
                         aria-selected={selected}
                         aria-controls={`panel-${tab.id}`}
+                        aria-describedby={`tab-group-${group.id}`}
                         tabIndex={selected ? 0 : -1}
                         className="nav-tab"
                         onKeyDown={(e) => handleTabKeyDown(e, index)}
