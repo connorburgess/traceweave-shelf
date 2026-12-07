@@ -253,12 +253,13 @@ try {
   await wait(`!document.querySelector('[role="dialog"]')`);
   counts.drawer++;
 
-  // 5. Samples are labelled; Record scrolls to its panel and focuses the heading; Escape returns.
+  // 5. Samples are labelled; Details scrolls to its record panel and focuses the heading; Escape returns.
   await click(`Array.from(document.querySelectorAll('.landing button')).find(b => b.textContent.includes('explore sample cards'))`);
   await wait(`document.querySelectorAll('.cards-grid article').length === 4`);
   assert(await evaluate(`document.querySelector('.sample-note').textContent.includes('Sample cards are fictional works.')`));
   assert(await evaluate(`!!document.querySelector('.key-notice')`), 'key notice after a key is created');
   const opener = `document.querySelectorAll('.cards-grid article')[3].querySelector('button[aria-expanded]')`;
+  assert.equal(await evaluate(`${opener}.textContent.trim()`), 'Details');
   await click(opener);
   await wait(`document.activeElement?.id === 'record-inspection-title'`);
   await wait(`(() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; })()`);
@@ -270,7 +271,7 @@ try {
   await shot('desktop-record-panel');
   await key('Escape');
   await wait(`!document.querySelector('.record-panel')`);
-  assert(await evaluate(`document.activeElement === ${opener}`), 'focus back on the Record button');
+  assert(await evaluate(`document.activeElement === ${opener}`), 'focus back on the Details button');
   counts.record++;
 
   // 6. The key notice stays dismissed across reloads.
