@@ -17,7 +17,10 @@ const FOCUSABLE_SELECTOR =
 function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
   if (!container) return [];
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => el.offsetParent !== null || el === document.activeElement,
+    // checkVisibility also excludes controls inside a closed <details>, which keep an offsetParent.
+    (el) =>
+      (typeof el.checkVisibility === "function" ? el.checkVisibility() : el.offsetParent !== null) ||
+      el === document.activeElement,
   );
 }
 

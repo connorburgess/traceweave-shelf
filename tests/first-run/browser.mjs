@@ -98,10 +98,10 @@ try {
     for (let i = 0; i < 200; i++) { if (await evaluate(expr)) return; await delay(100); }
     throw new Error('Timeout: ' + expr + '\n' + (await evaluate('document.body.innerText')));
   };
-  const key = async (k) => {
+  const key = async (k, modifiers = 0) => {
     const vk = { Enter: 13, Tab: 9, Escape: 27, ArrowRight: 39, ArrowLeft: 37, Home: 36, End: 35 }[k] || 0;
-    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: vk });
-    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: vk });
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, modifiers, windowsVirtualKeyCode: vk });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, modifiers, windowsVirtualKeyCode: vk });
   };
   // A real pointer click at the element's centre, so the browser applies its own focus rules.
   const click = async (selectorExpr) => {
@@ -244,7 +244,10 @@ try {
   await click(keysButton);
   await wait(`!!document.querySelector('[role="dialog"]')`);
   assert.equal(await evaluate(`document.querySelector('[role="dialog"] details.drawer-advanced').open`), false);
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('#trusted-key-sha')).display === 'none' || document.querySelector('#trusted-key-sha').offsetParent === null`), true);
+  assert.equal(await evaluate(`document.querySelector('#trusted-key-sha').checkVisibility()`), false);
+  // With the section closed, Shift+Tab from Close wraps to its summary, not to a hidden control.
+  await key('Tab', 8);
+  assert.equal(await evaluate(`document.activeElement.tagName`), 'SUMMARY');
   assert(await evaluate(`document.querySelector('[role="dialog"]').innerText.includes('up to 4 MB')`));
   await key('Escape');
   await wait(`!document.querySelector('[role="dialog"]')`);
