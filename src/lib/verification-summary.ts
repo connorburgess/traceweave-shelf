@@ -38,15 +38,72 @@ export function summarizeVerification(result: VerificationResultJson) {
     else add(label, "Time bound not established", `Technical outcome: ${time.outcome}. A claimed date is not a verified creation time.`);
   }
   const allValid = formatOk && o.signatures.length > 0 && o.signatures.every(s => s.outcome === "valid");
+  const anyInvalid = o.signatures.some(s => s.outcome === "invalid");
   const anyFailure = o.subjects.some(s => s.outcome === "mismatch") || o.possession.some(p => p.outcome === "mismatch");
   const filesAbsent = o.subjects.length > 0 && o.subjects.every(s => s.outcome === "not-supplied");
+  const filesMatch = o.subjects.length > 0 && o.subjects.every(s => s.outcome === "match") &&
+    o.possession.every(p => p.outcome === "match" || p.outcome === "not-supplied");
   const signatureWord = o.signatures.length > 1 ? "Signatures" : "Signature";
-  const headline = !allValid ? "Signature validity not established" : anyFailure ? `${signatureWord} valid; file checks need attention` : filesAbsent ? `${signatureWord} valid; original file not checked` : `${signatureWord} valid; review the file and trust checks`;
-  return {headline: result.simulated ? "Simulated verification — not external proof" : headline, rows};
+  const allTrusted = o.signatures.length > 0 && o.signatures.every(s => o.signerTrust.find(t => t.index === s.index)?.outcome === "trusted");
+  const keys = o.signatures.map(s => s.keyid).filter(Boolean).join(", ");
+  const keyPhrase = keys ? ` by key ${keys}` : "";
+  const trustPhrase = allTrusted ? "your browser trusts that key" : "your browser does not trust that key yet";
+  let headline: string;
+  let lead: string;
+  if (anyInvalid) {
+    headline = "The signature does not match";
+    lead = SIGNATURE_INVALID_DETAIL;
+  } else if (!allValid) {
+    headline = "Signature validity not established";
+    lead = "This record could not be confirmed as signed. Do not rely on it.";
+  } else if (anyFailure) {
+    headline = `${signatureWord} valid; file checks need attention`;
+    lead = "The record is signed, but the file you added is not the one it names.";
+  } else if (filesAbsent) {
+    headline = `${signatureWord} valid; original file not checked`;
+    lead = `This record was signed${keyPhrase}; ${trustPhrase}. Add the original file to check it matches. Time not proved.`;
+  } else if (filesMatch) {
+    headline = `${signatureWord} valid and file matches`;
+    lead = `This exact file was signed${keyPhrase}; ${trustPhrase}. Time not proved.`;
+  } else {
+    headline = `${signatureWord} valid; review the file checks`;
+    lead = "The record is signed, but a file check could not be completed. See the rows below.";
+  }
+  if (result.simulated) {
+    headline = "Simulated verification — not external proof";
+    lead = "Simulated time fixtures were allowed for testing. This result is not external time proof.";
+  }
+  return {headline, lead, rows};
 }
 
+const SIGNATURE_INVALID_DETAIL = "This bundle was changed after it was signed, or it was not signed by the key it names. Do not rely on it.";
+
+export interface VerificationFailure {
+  /** Short plain result, shown as the heading. */
+  headline: string;
+  /** One or two plain sentences on what it means. */
+  detail: string;
+  /** The verifier's raw message, shown under Technical details. */
+  code: string;
+}
+
+const hasCode = (message: string, code: string) => new RegExp(`(^|[^a-z-])${code}([^a-z-]|$)`).test(message);
+
+/** Presentation only: a verifier failure is a result, not an input error. */
+export function describeVerificationError(message: string): VerificationFailure {
+  if (hasCode(message, "signature-invalid") || hasCode(message, "invalid-signature")) {
+    return {headline: "The signature does not match", detail: SIGNATURE_INVALID_DETAIL, code: message};
+  }
+  if (hasCode(message, "subject-mismatch")) {
+    return {headline: "The file does not match this record", detail: "The supplied file does not match this registration. Choose the exact original file, or clear it to check the bundle without a file.", code: message};
+  }
+  if (hasCode(message, "possession-mismatch")) {
+    return {headline: "The file does not match this record", detail: "The supplied file does not match the signed file commitment. Choose the exact original file, or clear it to check the bundle without a file.", code: message};
+  }
+  return {headline: "This record could not be checked", detail: "The file is not a complete Traceweave record, or it is damaged. Do not rely on it. The exact reason is under Technical details.", code: message};
+}
+
+/** Kept for callers that need only the sentence. */
 export function explainVerificationError(message: string): string {
-  if (message === "subject-mismatch") return "The supplied file does not match this registration. Choose the exact original file, or clear it to check the bundle without a file.";
-  if (message === "possession-mismatch") return "The supplied file does not match the signed file commitment. Choose the exact original file, or clear it to check the bundle without a file.";
-  return "This registration could not be checked. Use a complete draft-5 registration bundle and review the error details before trying again.";
+  return describeVerificationError(message).detail;
 }
