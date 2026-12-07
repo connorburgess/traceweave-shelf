@@ -62,8 +62,12 @@ let ws;
 
 try {
   let port;
-  for (let i = 0; i < 100 && !port; i++) {
-    try { port = fs.readFileSync(path.join(tmp, 'profile/DevToolsActivePort'), 'utf8').split('\n'); } catch { await delay(100); }
+  // A cold Chrome start on a CI runner can take longer than 10 s; also wait until both lines are written.
+  for (let i = 0; i < 300 && !port; i++) {
+    try {
+      const lines = fs.readFileSync(path.join(tmp, 'profile/DevToolsActivePort'), 'utf8').split('\n');
+      if (lines[0] && lines[1]) port = lines; else await delay(100);
+    } catch { await delay(100); }
   }
   assert(port, 'Chrome CDP readiness');
   ws = new WebSocket(`ws://127.0.0.1:${port[0]}${port[1]}`);
@@ -300,8 +304,10 @@ try {
   console.log(JSON.stringify({ scope: 'loopback headless Chrome; static export', counts, requests: requests.length, foreign: foreign.length }, null, 2));
 } finally {
   ws?.close();
+  // Wait for Chrome to exit before removing its profile; it may still be writing to it.
+  const exited = chrome.exitCode !== null ? Promise.resolve() : new Promise((r) => chrome.once('exit', r));
   chrome.kill('SIGTERM');
   server.close();
-  await delay(300);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  await Promise.race([exited, delay(5000)]);
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
