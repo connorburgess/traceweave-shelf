@@ -57,12 +57,15 @@ export function ConcreteCard({
     URL.revokeObjectURL(url);
   };
 
-  const statusText =
+  // One plain claim line. The card is not a verification; the full record text
+  // stays in the record itself (Verify, or the Shelf's record details).
+  const timeText =
     card.timeStatus === "quorum-met" && card.notAfterUtc
-      ? `Card claim: no later than ${card.notAfterUtc}`
+      ? `claimed no later than ${card.notAfterUtc}`
       : card.timeStatus === "single-source" && card.notAfterUtc
-        ? `Card claim: no later than ${card.notAfterUtc} · 1 source`
-        : "Card claim: signed locally · No external time source";
+        ? `claimed no later than ${card.notAfterUtc} (one time source)`
+        : "time not proved";
+  const claimText = `Signed by key ${card.keyid} · ${timeText} · not checked here`;
 
   return (
     <article className="concrete-card" aria-label={`Registration card for ${card.title}`}>
@@ -128,13 +131,12 @@ export function ConcreteCard({
       <div className="concrete-slab-lower">
         <div className="concrete-lower-grid">
           <div>
-            <div className="concrete-status-line">{statusText}</div>
-            <div className="concrete-fixed-line">{fixedLine}</div>
-            <div className="concrete-ref" title="Traceweave registration reference">
+            <div className="concrete-fixed-line" title={fixedLine}>{claimText}</div>
+            <div
+              className="concrete-ref"
+              title="Reference: a short name for this record. Share it so others can find and check the record."
+            >
               {card.twRef}
-            </div>
-            <div className="concrete-cue">
-              Not a verification — check the record · Key {card.keyid}
             </div>
           </div>
 
@@ -157,26 +159,29 @@ export function ConcreteCard({
             <button
               type="button"
               className="btn btn-sm"
+              title={`Copy ${card.twRef}, a short reference to this record`}
               onClick={() => handleCopy("ref")}
             >
               <CopyIcon />
-              {copiedState === "ref" ? "Copied tw1-" : "Copy tw1-"}
+              {copiedState === "ref" ? "Copied reference" : "Copy reference"}
             </button>
             <button
               type="button"
               className="btn btn-sm"
+              title="The record file. Anyone can check it with Verify, without your original file."
               onClick={handleDownloadBundle}
             >
               <DownloadIcon />
-              .bundle.json
+              {card.isSample ? "Download sample record" : "Download record (.bundle.json)"}
             </button>
             <button
               type="button"
               className="btn btn-sm"
+              title="A small HTML badge for a web page. It works without JavaScript."
               onClick={() => handleCopy("html")}
             >
               <CopyIcon />
-              {copiedState === "html" ? "Copied HTML" : "HTML embed"}
+              {copiedState === "html" ? "Copied web badge" : "Copy web badge (HTML)"}
             </button>
             {onVerify && (
               <button
@@ -184,7 +189,7 @@ export function ConcreteCard({
                 className="btn btn-sm"
                 onClick={() => onVerify(card)}
               >
-                Verify registration
+                Verify
                 <ArrowUpRightIcon size={13} />
               </button>
             )}
@@ -195,19 +200,27 @@ export function ConcreteCard({
                 aria-expanded={isInspected}
                 onClick={() => onInspect(card)}
               >
-                Record
+                Details
               </button>
             )}
             {onDelete && (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                aria-label={`Remove ${card.title}`}
-                onClick={() => onDelete(card)}
-                style={{ marginLeft: "auto" }}
+              <div
+                style={{
+                  marginLeft: "auto",
+                  paddingLeft: "0.5rem",
+                  borderLeft: "1px solid var(--tw-slab-joint)",
+                }}
               >
-                Remove
-              </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  aria-label={`Remove ${card.title} from this Shelf`}
+                  onClick={() => onDelete(card)}
+                  style={{ color: "var(--tw-mismatch)" }}
+                >
+                  Remove
+                </button>
+              </div>
             )}
           </div>
         )}
