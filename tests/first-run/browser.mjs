@@ -309,5 +309,7 @@ try {
   chrome.kill('SIGTERM');
   server.close();
   await Promise.race([exited, delay(5000)]);
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // Chrome's helper processes can still be writing the profile; a leftover temp dir is not a test failure.
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); }
+  catch (error) { console.warn(`Could not remove ${tmp}: ${error.message}`); }
 }
