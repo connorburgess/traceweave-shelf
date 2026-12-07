@@ -12,7 +12,7 @@ import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types
 import { CloseIcon, CopyIcon, DownloadIcon } from "./Icons";
 
 const FOCUSABLE_SELECTOR =
-  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not(:disabled), summary, input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
   if (!container) return [];
@@ -21,9 +21,16 @@ function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
   );
 }
 
+function formatMegabytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+}
+
 interface KeysBackupDrawerProps {
   open: boolean;
   onClose: () => void;
+  /** Where focus goes on close when the element that opened the drawer is gone or was the page body. */
+  returnFocusTo?: React.RefObject<HTMLElement | null>;
   keys: LocalSigningKey[];
   cards: ShelfCard[];
   trustedKeys: string[];
@@ -40,6 +47,7 @@ interface KeysBackupDrawerProps {
 export function KeysBackupDrawer({
   open,
   onClose,
+  returnFocusTo,
   keys,
   cards,
   trustedKeys,
@@ -59,15 +67,18 @@ export function KeysBackupDrawer({
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [creatingKey, setCreatingKey] = useState(false);
+  const [trustOpen, setTrustOpen] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const returnFocusRef = useRef(returnFocusTo);
 
   useEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    returnFocusRef.current = returnFocusTo;
+  }, [onClose, returnFocusTo]);
 
   useEffect(() => {
     if (!open) return;
@@ -107,9 +118,9 @@ export function KeysBackupDrawer({
       document.removeEventListener("keydown", handleKeyDown);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
+      const target =
+        prev && prev.isConnected && prev !== document.body ? prev : returnFocusRef.current?.current;
+      target?.focus();
     };
   }, [open]);
 
@@ -216,6 +227,10 @@ export function KeysBackupDrawer({
             >
               Keys &amp; Backup
             </h2>
+            <p style={{ margin: "0.4rem 0 0", fontSize: "0.84rem", color: "var(--tw-text-muted)" }}>
+              Shelf signs your records with a key that lives only in this browser. If browser data
+              is cleared, the key and your cards are gone unless you have a backup.
+            </p>
           </div>
           <button
             ref={closeButtonRef}
@@ -268,7 +283,11 @@ export function KeysBackupDrawer({
             />
           </div>
           <div className="field-hint" style={{ marginTop: 0 }}>
-            Backup imports accept JSON files up to {BACKUP_FILE_LIMIT.toLocaleString("en-US")} bytes.
+            Backup imports accept JSON files up to{" "}
+            <abbr title={`${BACKUP_FILE_LIMIT.toLocaleString("en-US")} bytes`}>
+              {formatMegabytes(BACKUP_FILE_LIMIT)}
+            </abbr>
+            .
           </div>
           {importError && (
             <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
@@ -301,7 +320,7 @@ export function KeysBackupDrawer({
             }}
           >
             <span className="field-label" style={{ marginBottom: 0 }}>
-              Local Ed25519 Signing Keys ({keys.length})
+              Your signing keys ({keys.length})
             </span>
             <button
               type="button"
@@ -392,26 +411,25 @@ export function KeysBackupDrawer({
         </section>
 
         {/* Verifier Policy */}
-        <section
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "0.65rem",
-            paddingTop: "1rem",
-            borderTop: "1px solid var(--tw-border)",
-          }}
+        <details
+          className="drawer-advanced"
+          open={trustOpen}
+          onToggle={(e) => setTrustOpen(e.currentTarget.open)}
         >
-          <div className="field-label" style={{ marginBottom: 0 }}>
-            Verifier Trust Policy
-          </div>
+          <summary>Trust other people&apos;s keys (advanced)</summary>
+          <div className="drawer-advanced-body">
           <p style={{ margin: 0, fontSize: "0.82rem", color: "var(--tw-text-muted)" }}>
-            Your own local signing keys are trusted automatically when verifying. Add third-party
-            64-hex public key SHA-256 digests below to trust them under your policy.
+            You only need this to check records signed by someone else. Your own keys are trusted
+            automatically when verifying. To trust another person&apos;s key, add the SHA-256 they
+            give you (64 characters, 0–9 and a–f).{" "}
+            <a href="https://docs.traceweave.org" target="_blank" rel="noreferrer">
+              How trust settings work
+            </a>
           </p>
 
           <form onSubmit={handleAddTrusted} noValidate style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
             <label htmlFor="trusted-key-sha" className="field-label" style={{ marginBottom: 0 }}>
-              Third-party trusted key SHA-256 (64 hex)
+              Another person’s key SHA-256
             </label>
             <div style={{ display: "flex", gap: "0.4rem" }}>
               <input
@@ -507,7 +525,8 @@ export function KeysBackupDrawer({
               }}
             />
           </div>
-        </section>
+          </div>
+        </details>
       </div>
     </div>
   );

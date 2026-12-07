@@ -33,24 +33,55 @@ import { CoreJobLease } from "@/lib/core-job";
 
 type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare" | "report-replay" | "testing";
 
-const WORKSPACE_TABS: Array<{ id: TabId; label: string }> = [
-  { id: "shelf", label: "Shelf" },
-  { id: "register", label: "Register" },
-  { id: "verify", label: "Verify registration" },
-  { id: "fingerprint", label: "Fingerprint" },
-  { id: "compare", label: "Compare" },
-  { id: "catalogue-compare", label: "Catalogue comparison" },
-  { id: "report-replay", label: "Replay report" },
-  { id: "testing", label: "Testing page" },
+type TabGroup = "records" | "reuse" | "advanced";
+
+// One flat list keeps the arrow-key order; groups are only visual.
+const WORKSPACE_TABS: Array<{ id: TabId; label: string; hash: string; group: TabGroup }> = [
+  { id: "shelf", label: "Shelf", hash: "shelf", group: "records" },
+  { id: "register", label: "Register", hash: "register", group: "records" },
+  { id: "verify", label: "Verify registration", hash: "verify", group: "records" },
+  { id: "compare", label: "Compare text", hash: "compare", group: "reuse" },
+  { id: "testing", label: "How matching works", hash: "how-matching-works", group: "reuse" },
+  { id: "fingerprint", label: "Fingerprint", hash: "fingerprint", group: "reuse" },
+  { id: "catalogue-compare", label: "Catalogue comparison", hash: "catalogue-comparison", group: "advanced" },
+  { id: "report-replay", label: "Replay report", hash: "replay-report", group: "advanced" },
 ];
+
+const TAB_GROUPS: Array<{ id: TabGroup; label: string }> = [
+  { id: "records", label: "Your records" },
+  { id: "reuse", label: "Find reuse" },
+  { id: "advanced", label: "Advanced" },
+];
+
+const KEY_NOTICE_DISMISSED = "tw_shelf_key_notice_dismissed_v1";
+
+function tabFromHash(hash: string): TabId | null {
+  const name = hash.replace(/^#/, "");
+  return WORKSPACE_TABS.find((t) => t.hash === name)?.id ?? null;
+}
+
+function hashForTab(tab: TabId): string {
+  return "#" + (WORKSPACE_TABS.find((t) => t.id === tab)?.hash ?? "shelf");
+}
 
 export function ShelfApp() {
   const [coreLease]=useState(()=>new CoreJobLease());
   const [activeTab, updateActiveTab] = useState<TabId>("shelf");
   const setActiveTab=(tab:TabId)=>{if(tab!==activeTab)coreLease.cancelActive();updateActiveTab(tab);};
+  // Tab changes from the UI also add a history entry, so Back and Forward move between tabs.
+  const selectTab = (tab: TabId) => {
+    setActiveTab(tab);
+    const hash = hashForTab(tab);
+    if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    window.scrollTo(0, 0);
+  };
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
+  const tabScrollerRef = useRef<HTMLDivElement | null>(null);
+  const [tabEdges, setTabEdges] = useState({ left: false, right: false });
+  const keysButtonRef = useRef<HTMLButtonElement | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [keyNoticeDismissed, setKeyNoticeDismissed] = useState(true);
 
   const [cards, setCards] = useState<ShelfCard[]>([]);
   const [keys, setKeys] = useState<LocalSigningKey[]>([]);
@@ -74,11 +105,68 @@ export function ShelfApp() {
       setTrustedKeys(loadTrustedKeys());
       setLookbackDays(loadLookbackDays());
       setLastBackupAt(loadLastBackupAt());
+      try {
+        setKeyNoticeDismissed(window.localStorage.getItem(KEY_NOTICE_DISMISSED) === "1");
+      } catch {
+        setKeyNoticeDismissed(false);
+      }
+      const fromHash = tabFromHash(window.location.hash);
+      if (fromHash) updateActiveTab(fromHash);
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Back, Forward, or an edited #hash selects the matching tab. Other hashes (the skip link) are ignored.
+  useEffect(() => {
+    const onHistory = () => {
+      const hash = window.location.hash;
+      const tab = hash === "" ? "shelf" : tabFromHash(hash);
+      if (!tab || tab === activeTab) return;
+      setActiveTab(tab);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("popstate", onHistory);
+    window.addEventListener("hashchange", onHistory);
+    return () => {
+      window.removeEventListener("popstate", onHistory);
+      window.removeEventListener("hashchange", onHistory);
+    };
+  });
+
+  // Show a fade and arrow at whichever edge of the tab bar has more tabs out of view.
+  const updateTabEdges = useCallback(() => {
+    const el = tabScrollerRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setTabEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(updateTabEdges);
+    window.addEventListener("resize", updateTabEdges);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateTabEdges);
+    };
+  }, [updateTabEdges, cards.length]);
+
+  const scrollTabs = (direction: 1 | -1) => {
+    const el = tabScrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * el.clientWidth * 0.7, behavior: "smooth" });
+  };
+
+  const dismissKeyNotice = () => {
+    setKeyNoticeDismissed(true);
+    try {
+      window.localStorage.setItem(KEY_NOTICE_DISMISSED, "1");
+    } catch {
+      // ignore
+    }
+  };
 
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -157,8 +245,7 @@ export function ShelfApp() {
 
   const handleVerifyCard = (card: ShelfCard) => {
     setPreloadedVerifyCard(card);
-    setActiveTab("verify");
-    window.scrollTo(0, 0);
+    selectTab("verify");
   };
 
   const handleImportBackup = (payload: ShelfBackupPayload) => {
@@ -187,11 +274,15 @@ export function ShelfApp() {
     setCards(payload.cards);
     setTrustedKeys(payload.trustedKeys);
     setLookbackDays(payload.compromiseLookbackDays);
+    // Restored keys were not created here, and the user already has a backup.
+    dismissKeyNotice();
   };
 
   useEffect(() => {
     tabRefs.current[activeTab]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [activeTab]);
+    const frame = window.requestAnimationFrame(updateTabEdges);
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeTab, updateTabEdges]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null;
@@ -202,8 +293,7 @@ export function ShelfApp() {
     if (nextIndex === null) return;
     e.preventDefault();
     const nextTab = WORKSPACE_TABS[nextIndex];
-    setActiveTab(nextTab.id);
-    window.scrollTo(0, 0);
+    selectTab(nextTab.id);
     const el = tabRefs.current[nextTab.id];
     el?.focus();
     el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -224,8 +314,7 @@ export function ShelfApp() {
                 className="brand-title"
                 onClick={(e) => {
                   e.preventDefault();
-                  setActiveTab("shelf");
-                  window.scrollTo(0, 0);
+                  selectTab("shelf");
                 }}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -273,6 +362,7 @@ export function ShelfApp() {
               </div>
 
               <button
+                ref={keysButtonRef}
                 type="button"
                 className="btn btn-sm"
                 aria-haspopup="dialog"
@@ -295,37 +385,60 @@ export function ShelfApp() {
             </div>
           </div>
 
-          <nav className="nav-tabs-wrap" aria-label="Workspace sections">
-            <div className="nav-tabs" role="tablist" aria-label="Workspace sections">
-              {WORKSPACE_TABS.map((tab, index) => {
-                const count = tab.id === "shelf" ? cards.length : undefined;
-                const selected = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    ref={(el) => {
-                      tabRefs.current[tab.id] = el;
-                    }}
-                    id={`tab-${tab.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    aria-controls={`panel-${tab.id}`}
-                    tabIndex={selected ? 0 : -1}
-                    className="nav-tab"
-                    onKeyDown={(e) => handleTabKeyDown(e, index)}
-                    onClick={() => {
-                      setActiveTab(tab.id);
-                      window.scrollTo(0, 0);
-                    }}
-                  >
-                    <span>{tab.label}</span>
-                    {count !== undefined && count > 0 && (
-                      <span className="tab-count">{count}</span>
-                    )}
-                  </button>
-                );
-              })}
+          <nav
+            className="nav-tabs-wrap"
+            aria-label="Workspace sections"
+            data-more-left={tabEdges.left || undefined}
+            data-more-right={tabEdges.right || undefined}
+          >
+            <div
+              ref={tabScrollerRef}
+              className="nav-tabs"
+              role="tablist"
+              aria-label="Workspace sections"
+              onScroll={updateTabEdges}
+            >
+              {TAB_GROUPS.map((group) => (
+                <div key={group.id} role="none" className={`nav-group nav-group-${group.id}`}>
+                  <span className="nav-group-label" aria-hidden="true">
+                    {group.label}
+                  </span>
+                  {WORKSPACE_TABS.map((tab, index) => {
+                    if (tab.group !== group.id) return null;
+                    const count = tab.id === "shelf" ? cards.length : undefined;
+                    const selected = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        ref={(el) => {
+                          tabRefs.current[tab.id] = el;
+                        }}
+                        id={`tab-${tab.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        aria-controls={`panel-${tab.id}`}
+                        tabIndex={selected ? 0 : -1}
+                        className="nav-tab"
+                        onKeyDown={(e) => handleTabKeyDown(e, index)}
+                        onClick={() => selectTab(tab.id)}
+                      >
+                        <span>{tab.label}</span>
+                        {count !== undefined && count > 0 && (
+                          <span className="tab-count">{count}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+            {/* Pointer shortcut only; keyboard users move with the arrow keys. */}
+            <div className="nav-scroll-cue nav-scroll-cue-left" aria-hidden="true" onClick={() => scrollTabs(-1)}>
+              ‹
+            </div>
+            <div className="nav-scroll-cue nav-scroll-cue-right" aria-hidden="true" onClick={() => scrollTabs(1)}>
+              ›
             </div>
           </nav>
         </div>
@@ -337,11 +450,27 @@ export function ShelfApp() {
           <span>
             Stored in this browser · This application creates no server copy · Backups are separate copies
           </span>
-          <span className="mono">
-            Offline WASM registration verifier · traceweave-registration-draft-5
-          </span>
         </div>
       </div>
+
+      {activeKey && !keyNoticeDismissed && !lastBackupAt && (
+        <aside className="key-notice">
+          <div className="container key-notice-inner">
+            <p>
+              Shelf created a signing key for you in this browser. Back it up to keep your records if
+              you clear browser data.
+            </p>
+            <div className="key-notice-actions">
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => setDrawerOpen(true)}>
+                Back up your key
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={dismissKeyNotice}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </aside>
+      )}
 
       <main id="main-content" tabIndex={-1} className="main-content">
         <div
@@ -356,10 +485,10 @@ export function ShelfApp() {
               loadingSamples={loadingSamples}
               onLoadSamples={() => void handleLoadSamples()}
               onClearSamples={handleClearSamples}
-              onGoRegister={() => {
-                setActiveTab("register");
-                window.scrollTo(0, 0);
-              }}
+              onGoRegister={() => selectTab("register")}
+              onGoVerify={() => selectTab("verify")}
+              onGoMatching={() => selectTab("testing")}
+              onBackUpKey={() => setDrawerOpen(true)}
               onVerifyCard={handleVerifyCard}
               onDeleteCard={handleDeleteCard}
             />
@@ -407,6 +536,9 @@ export function ShelfApp() {
               SEATBELT LABS
             </a>
             <span>© 2026 Seatbelt Labs · Traceweave Shelf · Open, non-commercial, independent.</span>
+            <a href="https://docs.traceweave.org" target="_blank" rel="noreferrer" className="ext-link mono footer-build">
+              Offline WASM registration verifier · traceweave-registration-draft-5
+            </a>
           </div>
 
           <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
@@ -425,6 +557,7 @@ export function ShelfApp() {
       <KeysBackupDrawer
         open={drawerOpen}
         onClose={handleCloseDrawer}
+        returnFocusTo={keysButtonRef}
         keys={keys}
         cards={cards}
         trustedKeys={trustedKeys}
