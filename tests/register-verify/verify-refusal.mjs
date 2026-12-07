@@ -41,7 +41,8 @@ try{
  assert.equal(workers.length,2,'no verify worker created for a refused start');
  assert(text(tree).includes(HEADLINE),'refused start keeps the current result');
  assert(!text(tree).includes('The check did not start'),'refusal is not shown as the result');
- const alerts=all(tree).filter(n=>n.props?.role==='alert');assert.equal(alerts.length,1);assert(text(alerts[0]).includes('Another core job is active'));assertions++;
+ const alerts=all(tree).filter(n=>n.props?.role==='alert');assert.equal(alerts.length,1);const alertText=text(alerts[0].props.children[0]);assert(alertText.includes('Another check is already running. Cancel it first, or wait for it to finish.'));assert(!alertText.includes('core job'),'engine wording only under technical details');
+ const details=all(alerts[0]).find(n=>n.tag==='details');assert(details&&!details.props.open);assert(text(details).includes('Another core job is active'));assertions++;
  // Once the engine is free, a new start clears the old result while it runs.
  other.cancel();assert(!lease.busy);
  verifyButton().props.onClick();render();assert.equal(workers.length,3);

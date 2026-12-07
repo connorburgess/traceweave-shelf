@@ -71,16 +71,19 @@ export function ShelfApp() {
   const [registerPromptShown, setRegisterPromptShown] = useState(false);
   const setActiveTab=(tab:TabId)=>{if(tab!==activeTab)coreLease.cancelActive();if(tab!==activeTab)setRegisterPromptShown(false);updateActiveTab(tab);};
   // Activating a tab (click, Enter, a link) adds a history entry, so Back and Forward move
-  // between tabs. Arrow-key moves only replace the current entry. No hash already means
-  // Shelf, so going to Shelf from there replaces it too.
-  const selectTab = (tab: TabId, history: "push" | "replace" = "push") => {
+  // between tabs. The first arrow-key move away from a tab adds one entry and later arrow
+  // moves replace it, so Back returns to the tab the arrows started from. No hash already
+  // means Shelf, so going to Shelf from there replaces it.
+  const rovingEntry = useRef(false);
+  const selectTab = (tab: TabId, via: "activate" | "arrow" = "activate") => {
     setActiveTab(tab);
     const hash = hashForTab(tab);
     const current = window.location.hash;
     if (current !== hash) {
-      if (history === "replace" || (current === "" && tab === "shelf")) window.history.replaceState(null, "", hash);
+      if ((via === "arrow" && rovingEntry.current) || (current === "" && tab === "shelf")) window.history.replaceState(null, "", hash);
       else window.history.pushState(null, "", hash);
-    }
+      rovingEntry.current = via === "arrow";
+    } else if (via === "activate") rovingEntry.current = false;
     window.scrollTo(0, 0);
   };
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
@@ -131,7 +134,10 @@ export function ShelfApp() {
     const onHistory = () => {
       const hash = window.location.hash;
       const tab = hash === "" ? "shelf" : tabFromHash(hash);
-      if (!tab || tab === activeTab) return;
+      if (!tab) return;
+      // Back or Forward ends an arrow-key run; the next arrow move adds its own entry.
+      rovingEntry.current = false;
+      if (tab === activeTab) return;
       setActiveTab(tab);
       window.scrollTo(0, 0);
     };
@@ -302,7 +308,7 @@ export function ShelfApp() {
     if (nextIndex === null) return;
     e.preventDefault();
     const nextTab = WORKSPACE_TABS[nextIndex];
-    selectTab(nextTab.id, "replace");
+    selectTab(nextTab.id, "arrow");
     const el = tabRefs.current[nextTab.id];
     el?.focus();
     el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });

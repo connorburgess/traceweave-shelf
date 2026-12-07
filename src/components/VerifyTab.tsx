@@ -498,11 +498,19 @@ export function VerifyTab({
               }}
             >
               <div className="error-feedback">
-                <span>{error}</span>
+                <span>
+                  {error.startsWith("Another core job is active")
+                    ? "Another check is already running. Cancel it first, or wait for it to finish."
+                    : describeVerificationError(error).headline}
+                </span>
                 <button type="button" className="btn btn-sm" onClick={() => setError(null)}>
                   Dismiss error
                 </button>
               </div>
+              <details className="verification-details">
+                <summary>Technical details</summary>
+                <pre className="render-pre">{error}</pre>
+              </details>
             </div>
           )}
 
