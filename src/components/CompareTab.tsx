@@ -6,8 +6,11 @@ import {
   COMPARE_TEXT_LIMIT,
   utf8ByteLength,
 } from "@/lib/input-limits";
-import type { CompareBodyJson, CompareProfileId } from "@/lib/types";
-import { COMPARE_PROFILES, runOfflineCompare } from "@/lib/wasm";
+import type { CompareProfileId } from "@/lib/types";
+import { COMPARE_PROFILES } from "@/lib/wasm";
+import type { OfflineCompareInput, OfflineCompareOutput } from "@/lib/wasm";
+import type { CoreJobLease } from "@/lib/core-job";
+import { useCoreJob } from "@/lib/use-core-job";
 import { ArrowUpRightIcon } from "./Icons";
 
 const PROFILE_ORDER: CompareProfileId[] = [
@@ -18,27 +21,25 @@ const PROFILE_ORDER: CompareProfileId[] = [
   "text-plain",
 ];
 
-export function CompareTab() {
+export function CompareTab({ lease }: { lease: CoreJobLease }) {
   const [profileId, setProfileId] = useState<CompareProfileId>("go-tokens");
   const [refName, setRefName] = useState(COMPARE_PROFILES["go-tokens"].sampleRefName);
   const [refText, setRefText] = useState(COMPARE_PROFILES["go-tokens"].sampleRef);
   const [candName, setCandName] = useState(COMPARE_PROFILES["go-tokens"].sampleCandName);
   const [candText, setCandText] = useState(COMPARE_PROFILES["go-tokens"].sampleCand);
-  const [running, setRunning] = useState(false);
+  // The engine runs in a worker under the app's job lease: one job at a time,
+  // Cancel, stale results ignored, and cancelled on tab change or unmount.
+  const { busy: running, invalidate, run } = useCoreJob(lease, "");
   const [error, setError] = useState<string | null>(null);
-  const [report, setReport] = useState<{
-    body: CompareBodyJson;
-    bodySha256: string;
-    referenceCatalogueSha256: string;
-    candidateCatalogueSha256: string;
-    extractionConfigSha256: string;
-  } | null>(null);
+  const [report, setReport] = useState<OfflineCompareOutput | null>(null);
 
   const spec = COMPARE_PROFILES[profileId];
   const refBytes = useMemo(() => utf8ByteLength(refText), [refText]);
   const candBytes = useMemo(() => utf8ByteLength(candText), [candText]);
 
   const handleSelectProfile = (nextId: CompareProfileId) => {
+    // A running job belongs to the previous profile; its result must not appear.
+    invalidate();
     setProfileId(nextId);
     const nextSpec = COMPARE_PROFILES[nextId];
     setRefName(nextSpec.sampleRefName);
@@ -49,7 +50,8 @@ export function CompareTab() {
     setError(null);
   };
 
-  const handleRunCompare = async () => {
+  const handleRunCompare = () => {
+    if (running) return;
     setError(null);
     if (!refText.trim() || !candText.trim()) {
       setError("Provide both a Reference and a Candidate input to compare.");
@@ -81,16 +83,22 @@ export function CompareTab() {
       );
       return;
     }
-    setRunning(true);
-    try {
-      const out = await runOfflineCompare(profileId, cleanRefName, refText, cleanCandName, candText);
-      setReport(out);
-    } catch (err) {
-      setReport(null);
-      setError(err instanceof Error ? err.message : "Comparison failed.");
-    } finally {
-      setRunning(false);
-    }
+    const input: OfflineCompareInput = {
+      profileId,
+      referenceName: cleanRefName,
+      referenceText: refText,
+      candidateName: cleanCandName,
+      candidateText: candText,
+    };
+    run<OfflineCompareOutput>(
+      () => new Worker(new URL("../workers/text-compare.worker.ts", import.meta.url), { type: "module" }),
+      { ...input },
+      (out) => setReport(out),
+      (message) => {
+        setReport(null);
+        setError(message);
+      },
+    );
   };
 
   const pair = report?.body.pairs?.[0];
@@ -109,15 +117,20 @@ export function CompareTab() {
             about when the content existed; timestamped, signed records are M4.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={running || !refText.trim() || !candText.trim()}
-          onClick={() => void handleRunCompare()}
-        >
-          {running ? "Comparing locally…" : "Run offline comparison"}
-          <ArrowUpRightIcon size={14} />
-        </button>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={running || !refText.trim() || !candText.trim()}
+            onClick={handleRunCompare}
+          >
+            {running ? "Comparing locally…" : "Run offline comparison"}
+            <ArrowUpRightIcon size={14} />
+          </button>
+          <button type="button" className="btn" disabled={!running} onClick={invalidate}>
+            Cancel comparison
+          </button>
+        </div>
       </div>
 
       {/* Profile selector */}

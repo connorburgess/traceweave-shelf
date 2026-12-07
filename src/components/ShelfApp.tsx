@@ -381,11 +381,12 @@ export function ShelfApp() {
               cards={cards}
               policy={policy}
               preloadedCard={preloadedVerifyCard}
+              lease={coreLease}
             />
           )}
 
           {activeTab === "fingerprint" && <FingerprintTab lease={coreLease} />}
-          {activeTab === "compare" && <CompareTab />}
+          {activeTab === "compare" && <CompareTab lease={coreLease} />}
           {activeTab === "catalogue-compare" && <CatalogueCompareTab lease={coreLease} />}
           {activeTab === "report-replay" && <ReportReplayTab lease={coreLease} />}
           {activeTab === "testing" && <TestingPageTab />}

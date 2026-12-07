@@ -7,7 +7,7 @@ export interface CoreWorker {
   onerror: ((event: ErrorEvent) => void) | null;
 }
 interface Callbacks<T> { phase: (phase: string) => void; result: (result: T) => void; error: (error: string) => void; }
-/** One app-owned lease for F/C/V only. No promise of cross-tab or R exclusion. */
+/** One app-owned lease for F/C/V and the pasted Compare and Verify tabs. No promise of cross-tab or Register exclusion. */
 export class CoreJobLease {
   private next = 0;
   private observing = false;
