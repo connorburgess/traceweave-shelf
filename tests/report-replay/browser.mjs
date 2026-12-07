@@ -101,7 +101,7 @@ try {
  const bad=path.join(tmp,'bad.json');fs.writeFileSync(bad,'{"__proto__":{"x":"<img src=x onerror=alert(1)>"}}');
  await select('#replay-config',[comparison]);await select('#replay-candidate',[bad]);await run();await wait(`document.body.innerText.includes('Recomputed engine status: rejected')`);
  assert.equal(await evaluate(`document.querySelector('pre').querySelectorAll('img,script').length`),0);
- await select('#replay-candidate',[candidate]);await select('#replay-loaded',[bad]);await run();await wait(`document.body.innerText.includes('Invalid report:')`);
+ await select('#replay-candidate',[candidate]);await select('#replay-loaded',[bad]);await run();await wait(`document.body.innerText.includes('Invalid ${oracle.native?'report':'body'}:')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
  await select('#replay-loaded',[oracle.native?fullReport:expected]);holdWasm=true;await run();
  for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
