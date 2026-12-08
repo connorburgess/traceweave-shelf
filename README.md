@@ -11,7 +11,7 @@ Traceweave is experimental. Formats and results may change as the specification 
 - **Register** a file or pasted text. Shelf hashes the exact bytes and signs a record of them with a key held in your browser. You can add a creation time and an AI-use note if you want; both are your own claims, and nothing checks them. Shelf saves a card for the registration and lets you download it as a `.bundle.json` file.
 - **Keep a Shelf** of your registration cards. Each card names the content by its digest and carries a portable `tw1-` reference.
 - **Verify a registration** bundle, with or without the original file. Shelf reports each check separately: whether the record is well formed, whether the signature is valid, whether you trust the signing key, whether the file matches, and whether there is any external time evidence.
-- **Fingerprint** source files to build a catalogue. Supported formats are Go (`.go`), Rust (`.rs`), TypeScript (`.ts` only, not `.tsx`), Python (`.py`) and plain text (`.txt`).
+- **Fingerprint** source files to build a catalogue. Supported formats are Go (`.go`), Rust (`.rs`), TypeScript (`.ts`, `.mts`, `.cts`), TSX/JSX/JavaScript (`.tsx`, `.jsx`, `.js`, `.mjs`, `.cjs`), Python (`.py`) and plain text (`.txt`).
 - **Compare** two pieces of text, two catalogues, or a catalogue against new files. Shelf shows the shared regions and lets you download the comparison report.
 - **Replay a report** to check whether the same inputs still produce exactly the same comparison result.
 - **Try the testing page**. Run a set of sample Go edits (reformatting, renaming, reordering, copied fragments, deliberate evasion) and see what the fingerprinting catches and what it misses, including its known misses.

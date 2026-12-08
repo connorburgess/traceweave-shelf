@@ -217,6 +217,59 @@ export function bytesToHex(input: Uint8Array): string {
 }
 `,
   },
+  "tsx-tokens": {
+    id: "tsx-tokens",
+    label: "TSX / JSX / JS (tsx-tokens)",
+    wasmProfile: "tsx-tokens",
+    contract: "traceweave-token-winnow-draft-1",
+    profileVersion: "draft-2",
+    channels: ["exact", "normalized"],
+    k: 5,
+    window: 4,
+    description: "TSX, JSX, and JavaScript lexical token winnowing (experimental draft, k=5, w=4, exact + normalized channels).",
+    sampleRefName: "status_badge.tsx",
+    sampleCandName: "badge_view.tsx",
+    sampleRef: `import React from "react";
+
+export interface StatusBadgeProps {
+  label: string;
+  count: number;
+  verified: boolean;
+  onSelect?: (label: string) => void;
+}
+
+export function StatusBadge({ label, count, verified, onSelect }: StatusBadgeProps) {
+  const tone = verified ? "badge-ok" : "badge-neutral";
+  const summary = \`\${label}: \${count} \${count === 1 ? "item" : "items"}\`;
+  return (
+    <button type="button" className={tone} onClick={() => onSelect?.(label)}>
+      <span className="badge-label">{summary}</span>
+      {verified && <strong className="badge-mark">verified</strong>}
+    </button>
+  );
+}
+`,
+    sampleCand: `import React from "react";
+
+export interface BadgeViewProps {
+  title: string;
+  total: number;
+  trusted: boolean;
+  onChoose?: (title: string) => void;
+}
+
+export function BadgeView({ title, total, trusted, onChoose }: BadgeViewProps) {
+  const styleName = trusted ? "badge-ok" : "badge-neutral";
+  const text = \`\${title}: \${total} \${total === 1 ? "item" : "items"}\`;
+  return (
+    <button type="button" className={styleName} onClick={() => onChoose?.(title)}>
+      <span className="badge-label">{text}</span>
+      {trusted && <strong className="badge-mark">trusted</strong>}
+    </button>
+  );
+}
+`,
+  },
   "py-tokens": {
     id: "py-tokens",
     label: "Python (py-tokens)",

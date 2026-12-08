@@ -180,7 +180,7 @@
       "gitBlob": "b14132a20dbd8c93216bdd41ddb6f59c1b1ad7b6"
     }
   },
-  "wasmSha256": "3001cdcd5f29412cdf32131b5755364c704ac54915cd1ab397817eb52c18d61c",
+  "wasmSha256": "8b57db075c120422a171029f074e56a4bd46b10c4aad65f266c4c2e3fbb345a9",
   "repository": "https://github.com/connorburgess/traceweave-spec",
   "licence": {
     "sourcePath": "LICENSES/Apache-2.0.txt",
