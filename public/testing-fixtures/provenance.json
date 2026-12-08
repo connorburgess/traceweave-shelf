@@ -181,6 +181,13 @@
     }
   },
   "wasmSha256": "8b57db075c120422a171029f074e56a4bd46b10c4aad65f266c4c2e3fbb345a9",
+  "wasmDraftBuild": {
+    "status": "draft-pr-verification-only",
+    "branch": "tsx-catalogue-draft",
+    "commit": "d159c5e2858ba1ac4cda488e9b71fe780c502c96",
+    "baseCommit": "415b7b8",
+    "note": "Local unpushed draft build adding pre-A18 tsx-tokens row to crates/tw-catalogue/src/profiles.rs; replace with a stamped traceweave build once tsx-tokens freezes and A18 activates."
+  },
   "repository": "https://github.com/connorburgess/traceweave-spec",
   "licence": {
     "sourcePath": "LICENSES/Apache-2.0.txt",
