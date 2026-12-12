@@ -222,11 +222,11 @@ export function bytesToHex(input: Uint8Array): string {
     label: "TSX / JSX / JS (tsx-tokens)",
     wasmProfile: "tsx-tokens",
     contract: "traceweave-token-winnow-draft-1",
-    profileVersion: "draft-2",
+    profileVersion: "draft-3",
     channels: ["exact", "normalized"],
     k: 5,
     window: 4,
-    description: "TSX, JSX, and JavaScript lexical token winnowing (experimental draft, k=5, w=4, exact + normalized channels).",
+    description: "TSX, JSX, and JavaScript lexical token winnowing (draft-3, k=5, w=4, exact + normalized channels).",
     sampleRefName: "status_badge.tsx",
     sampleCandName: "badge_view.tsx",
     sampleRef: `import React from "react";
