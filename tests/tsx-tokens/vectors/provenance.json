@@ -1,0 +1,33 @@
+{
+  "repository": "https://github.com/connorburgess/traceweave-spec",
+  "sourceCommit": "5bb56d26ff1256a3f273f13a24f4e1b683ff35e0",
+  "sourcePrefix": "test-vectors/extraction-typescript/",
+  "scope": "Byte-exact copies of the tsx-tokens draft-3 frozen vector and configuration files named in the TypeScript profile's section 20 freeze record; not regenerated.",
+  "files": {
+    "tsx.json": {
+      "sha256": "a4c689e67144b982c94b4783f6cfccfef976b4cd1fdca69f72323e7a20dee644",
+      "gitBlob": "7e17ae21e841306f4040ce4af791855c3b3c8f3e"
+    },
+    "limits-tsx.json": {
+      "sha256": "6f62b2179494c5489db8617d803fcb8ee72e4cc6a40db3a3a03244fda2d200fb",
+      "gitBlob": "c82482c68c85b29166508b42219f78095d79eeae"
+    },
+    "config-tsx.json": {
+      "sha256": "c57ec8a61d268dca7b12c9e8e95e5b122ec8b1189dd78a28085f81a91590a810",
+      "gitBlob": "627a8eaf4d38bd917cbafc0ba8c0d42ed9aa704c"
+    },
+    "config-tsx-limit16.json": {
+      "sha256": "ef087cd7f7afa0adc289e35633451c192c968f1eaf328321bdfec8a5bf70b469",
+      "gitBlob": "38a1b3a66fb02c1ad51afcd0e33c4ded7ebe35c6"
+    },
+    "config-negative-tsx.json": {
+      "sha256": "66875ca27890084c0a8da6083a851cc96fcd1e22ebc21a0973b054799914d332",
+      "gitBlob": "9b709089679f2216b77be09bee58777304dc44f5"
+    }
+  },
+  "licence": {
+    "sourcePath": "LICENSES/Apache-2.0.txt",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "retained": "LICENSE.txt"
+  }
+}

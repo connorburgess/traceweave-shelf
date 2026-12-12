@@ -45,10 +45,10 @@ try{
   return messages[0];
  }
 
- // 1a. Compare: every frozen profile's sample pair, both directions, self-compare,
+ // 1a. Compare: every baseline profile's sample pair, both directions, self-compare,
  // default names, and an engine refusal (oversized text) and a JS error.
  const cases=[];
- for(const [id,spec] of Object.entries(wasm.COMPARE_PROFILES)){
+ for(const [id,spec] of Object.entries(old.COMPARE_PROFILES)){
   cases.push([id,spec.sampleRefName,spec.sampleRef,spec.sampleCandName,spec.sampleCand]);
   cases.push([id,spec.sampleCandName,spec.sampleCand,spec.sampleRefName,spec.sampleRef]);
   cases.push([id,spec.sampleRefName,spec.sampleRef,spec.sampleRefName,spec.sampleRef]);

@@ -180,7 +180,14 @@
       "gitBlob": "b14132a20dbd8c93216bdd41ddb6f59c1b1ad7b6"
     }
   },
-  "wasmSha256": "3001cdcd5f29412cdf32131b5755364c704ac54915cd1ab397817eb52c18d61c",
+  "wasmSha256": "7e3de410589234bd5849e24b9cacedb85b5482dd9b2515e3c22d177de948627c",
+  "wasmDraftBuild": {
+    "status": "draft-pr-verification-only",
+    "branch": "tsx-shelf-draft3",
+    "commit": "fb36eeae0e10d7cf9ad3e4bc4c85513480daa326",
+    "baseCommit": "1053c9f665cbeb9c3c4919facb97ccb56d5a1663",
+    "note": "Local unpushed build: the reviewed Rust tsx-tokens draft-3 implementation (1053c9f, tsx-tokens-rust) plus the A18 tsx-tokens/draft-3 row in crates/tw-catalogue/src/profiles.rs, built with cargo build --release --target wasm32-unknown-unknown -p tw-wasm --locked --offline. Replace with a stamped build from the implementation repository's main branch once tsx-tokens and the A18 row land there."
+  },
   "repository": "https://github.com/connorburgess/traceweave-spec",
   "licence": {
     "sourcePath": "LICENSES/Apache-2.0.txt",

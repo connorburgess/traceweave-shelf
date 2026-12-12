@@ -19,6 +19,7 @@ const PROFILE_ORDER: CompareProfileId[] = [
   "go-tokens",
   "rs-tokens",
   "ts-tokens",
+  "tsx-tokens",
   "py-tokens",
   "text-plain",
 ];

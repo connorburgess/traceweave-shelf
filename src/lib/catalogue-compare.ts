@@ -2,7 +2,7 @@ import { observeCall } from "./core-observation";
 import type { CoreObservation } from "./core-observation";
 import type { TraceweaveWasmInstance } from "./wasm";
 import { COMPARE_PROFILES } from "./wasm";
-import { EXTENSIONS } from "./fingerprint";
+import { hasAllowedExtension } from "./fingerprint";
 import { FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT, CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, requireDocument, checkDocument, sourceFrameBytes, checkCombined } from "./core-admission";
 export { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./core-admission";
 import type { SourceMetadata } from "./fingerprint";
@@ -123,9 +123,9 @@ export function admitConfiguredSources(tw: TraceweaveWasmInstance, config: Uint8
   const cap = effectiveSourceLimit(tw, config);
   const cfg = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(config));
   const profile = Object.values(COMPARE_PROFILES).find(p => p.wasmProfile === cfg.profile && p.profileVersion === cfg.profileVersion && p.contract === cfg.contract);
-  if (!profile) throw new Error("This source-file path supports only the five existing frozen Shelf profiles.");
+  if (!profile) throw new Error("This source-file path supports only the configured Shelf extraction profiles.");
   for (const s of sources) {
-    if (!s.name.endsWith(EXTENSIONS[profile.id])) throw new Error(`${s.name}: wrong extension for selected configuration; sources were not read.`);
+    if (!hasAllowedExtension(s.name, profile.id)) throw new Error(`${s.name}: wrong extension for selected configuration; sources were not read.`);
     if (s.size > cap) throw new Error(`Candidate source exceeds the selected config's ${cap} byte cap; sources were not read.`);
   }
   return cap;

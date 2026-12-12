@@ -62,3 +62,8 @@ jobs:
         run: node tests/report-replay/browser.mjs
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - name: TSX/JSX extraction and comparison
+        if: ${{ !cancelled() }}
+        run: node tests/tsx-tokens/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome

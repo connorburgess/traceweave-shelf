@@ -1,0 +1,10 @@
+[
+ {
+  "why": "superseded tsx profile version draft-2 (profile revision draft-4, TSOD-15)",
+  "configBase64": "eyJjb250cmFjdCI6InRyYWNld2VhdmUtdG9rZW4td2lubm93LWRyYWZ0LTEiLCJwcm9maWxlIjoidHN4LXRva2VucyIsInByb2ZpbGVWZXJzaW9uIjoiZHJhZnQtMiIsImNoYW5uZWxzIjpbImV4YWN0Iiwibm9ybWFsaXplZCJdLCJrIjo1LCJ3aW5kb3ciOjQsImhhc2giOiJzaGEyNTYtZmlyc3Q4LXU2NGJlIiwibWF4SW5wdXRCeXRlcyI6MTA0ODU3Nn0K"
+ },
+ {
+  "why": "unknown tsx profile version draft-4",
+  "configBase64": "eyJjb250cmFjdCI6InRyYWNld2VhdmUtdG9rZW4td2lubm93LWRyYWZ0LTEiLCJwcm9maWxlIjoidHN4LXRva2VucyIsInByb2ZpbGVWZXJzaW9uIjoiZHJhZnQtNCIsImNoYW5uZWxzIjpbImV4YWN0Iiwibm9ybWFsaXplZCJdLCJrIjo1LCJ3aW5kb3ciOjQsImhhc2giOiJzaGEyNTYtZmlyc3Q4LXU2NGJlIiwibWF4SW5wdXRCeXRlcyI6MTA0ODU3Nn0K"
+ }
+]

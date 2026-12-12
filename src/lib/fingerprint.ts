@@ -8,10 +8,30 @@ import { SOURCE_LIMIT, FILE_LIMIT, READ_CHUNK, CATALOGUE_LIMIT, sourceFrameBytes
 import type { SourceMetadata } from "./core-admission";
 export { SOURCE_LIMIT, FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, CATALOGUE_LIMIT } from "./core-admission";
 export type { SourceMetadata } from "./core-admission";
-export const EXTENSIONS: Record<CompareProfileId, string> = {
-  "go-tokens": ".go", "rs-tokens": ".rs", "ts-tokens": ".ts",
-  "py-tokens": ".py", "text-plain": ".txt",
+export const PROFILE_EXTENSIONS: Record<CompareProfileId, readonly string[]> = {
+  "go-tokens": [".go"],
+  "rs-tokens": [".rs"],
+  "ts-tokens": [".ts", ".mts", ".cts"],
+  "tsx-tokens": [".tsx", ".jsx", ".js", ".mjs", ".cjs"],
+  "py-tokens": [".py"],
+  "text-plain": [".txt"],
 };
+export const EXTENSIONS: Record<CompareProfileId, string> = {
+  "go-tokens": ".go",
+  "rs-tokens": ".rs",
+  "ts-tokens": ".ts,.mts,.cts",
+  "tsx-tokens": ".tsx,.jsx,.js,.mjs,.cjs",
+  "py-tokens": ".py",
+  "text-plain": ".txt",
+};
+export function hasAllowedExtension(name: string, profile: CompareProfileId): boolean {
+  return PROFILE_EXTENSIONS[profile].some(ext => name.endsWith(ext));
+}
+export function formatExtensions(profile: CompareProfileId): string {
+  const exts = PROFILE_EXTENSIONS[profile];
+  if (exts.length <= 1) return exts[0] ?? "";
+  return `${exts.slice(0, -1).join(", ")} or ${exts[exts.length - 1]}`;
+}
 export interface FingerprintOutput {
   bytes: Uint8Array;
   config: string;
@@ -33,8 +53,8 @@ export function admitSources(files: readonly SourceMetadata[], profile: CompareP
     }
     if (names.has(file.name)) throw new Error(`Duplicate filename: ${file.name}. Rename one file before selecting it.`);
     names.add(file.name);
-    if (!file.name.endsWith(EXTENSIONS[profile])) {
-      throw new Error(`${file.name}: select ${EXTENSIONS[profile]} files for this profile. No automatic profile switching is performed.`);
+    if (!hasAllowedExtension(file.name, profile)) {
+      throw new Error(`${file.name}: select ${formatExtensions(profile)} files for this profile. No automatic profile switching is performed.`);
     }
     if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > SOURCE_LIMIT) {
       throw new Error(`${file.name}: maximum source size is ${SOURCE_LIMIT.toLocaleString("en-US")} bytes.`);

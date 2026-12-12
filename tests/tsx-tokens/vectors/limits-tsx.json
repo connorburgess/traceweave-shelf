@@ -1,0 +1,331 @@
+{
+ "contract": "traceweave-token-winnow-draft-1",
+ "profile": "tsx-tokens",
+ "profileVersion": "draft-3",
+ "configFile": "config-tsx-limit16.json",
+ "configSha256": "ef087cd7f7afa0adc289e35633451c192c968f1eaf328321bdfec8a5bf70b469",
+ "k": 5,
+ "window": 4,
+ "normalizedExclusions": [
+  {
+   "class": "punct",
+   "text": ";"
+  }
+ ],
+ "lexingCheck": "Token streams are hand-derived (harness/vector_sources.py); check_vectors.py re-lexes every input with tslex.py and harness/crosscheck.js compares them with the TypeScript 6.0.3 parser and scanner. Vectors tagged crosschecked-ts-6.0.3 (profile revisions draft-3 and draft-4) were derived by hand and then compared with TypeScript 6.0.3 by the non-author review. A vector tagged not-crosschecked has not been run against TypeScript.",
+ "vectors": [
+  {
+   "id": "tsx-limit-exact",
+   "derivation": "hand",
+   "tags": [
+    "limit",
+    "jsx",
+    "crosschecked-ts-6.0.3"
+   ],
+   "description": "Exactly maxInputBytes=16 bytes of JSX: accepted.",
+   "inputBase64": "eCA9IDxhYj5jPC9hYj47Cg==",
+   "inputText": "x = <ab>c</ab>;\n",
+   "pairedRejection": "tsx-limit-over",
+   "result": {
+    "status": "ok",
+    "tokenCount": 11,
+    "tokens": [
+     {
+      "class": "ident",
+      "text": "x",
+      "span": [
+       0,
+       1
+      ]
+     },
+     {
+      "class": "punct",
+      "text": "=",
+      "span": [
+       2,
+       3
+      ]
+     },
+     {
+      "class": "punct",
+      "text": "<",
+      "span": [
+       4,
+       5
+      ]
+     },
+     {
+      "class": "ident",
+      "text": "ab",
+      "span": [
+       5,
+       7
+      ]
+     },
+     {
+      "class": "punct",
+      "text": ">",
+      "span": [
+       7,
+       8
+      ]
+     },
+     {
+      "class": "jsx-text",
+      "text": "c",
+      "span": [
+       8,
+       9
+      ]
+     },
+     {
+      "class": "punct",
+      "text": "<",
+      "span": [
+       9,
+       10
+      ]
+     },
+     {
+      "class": "punct",
+      "text": "/",
+      "span": [
+       10,
+       11
+      ]
+     },
+     {
+      "class": "ident",
+      "text": "ab",
+      "span": [
+       11,
+       13
+      ]
+     },
+     {
+      "class": "punct",
+      "text": ">",
+      "span": [
+       13,
+       14
+      ]
+     },
+     {
+      "class": "punct",
+      "text": ";",
+      "span": [
+       14,
+       15
+      ]
+     }
+    ],
+    "channels": {
+     "exact": {
+      "kgrams": [
+       {
+        "position": 0,
+        "hash": "a2aeb9630f136b49",
+        "span": [
+         0,
+         8
+        ]
+       },
+       {
+        "position": 1,
+        "hash": "15f586ae5b60d5aa",
+        "span": [
+         2,
+         9
+        ]
+       },
+       {
+        "position": 2,
+        "hash": "53583654c8eb099b",
+        "span": [
+         4,
+         10
+        ]
+       },
+       {
+        "position": 3,
+        "hash": "efc2fb054a7e7b7e",
+        "span": [
+         5,
+         11
+        ]
+       },
+       {
+        "position": 4,
+        "hash": "83e8fe20e9244470",
+        "span": [
+         7,
+         13
+        ]
+       },
+       {
+        "position": 5,
+        "hash": "eb29dc5e9381d48f",
+        "span": [
+         8,
+         14
+        ]
+       },
+       {
+        "position": 6,
+        "hash": "6a983275cd26c094",
+        "span": [
+         9,
+         15
+        ]
+       }
+      ],
+      "windowSelections": [
+       1,
+       1,
+       2,
+       6
+      ],
+      "partialWindow": false,
+      "fingerprints": [
+       {
+        "position": 1,
+        "hash": "15f586ae5b60d5aa",
+        "span": [
+         2,
+         9
+        ]
+       },
+       {
+        "position": 2,
+        "hash": "53583654c8eb099b",
+        "span": [
+         4,
+         10
+        ]
+       },
+       {
+        "position": 6,
+        "hash": "6a983275cd26c094",
+        "span": [
+         9,
+         15
+        ]
+       }
+      ]
+     },
+     "normalized": {
+      "tokenIndices": [
+       0,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       7,
+       8,
+       9
+      ],
+      "values": [
+       "",
+       "=",
+       "<",
+       "",
+       ">",
+       "",
+       "<",
+       "/",
+       "",
+       ">"
+      ],
+      "kgrams": [
+       {
+        "position": 0,
+        "hash": "ff4680ad415b5064",
+        "span": [
+         0,
+         8
+        ]
+       },
+       {
+        "position": 1,
+        "hash": "317127ae5d75da3d",
+        "span": [
+         2,
+         9
+        ]
+       },
+       {
+        "position": 2,
+        "hash": "75f7a69e7f84d7c3",
+        "span": [
+         4,
+         10
+        ]
+       },
+       {
+        "position": 3,
+        "hash": "0dc24f159d6ee4e3",
+        "span": [
+         5,
+         11
+        ]
+       },
+       {
+        "position": 4,
+        "hash": "e85ca8d46b81d8e8",
+        "span": [
+         7,
+         13
+        ]
+       },
+       {
+        "position": 5,
+        "hash": "9835e2c915a9f46b",
+        "span": [
+         8,
+         14
+        ]
+       }
+      ],
+      "windowSelections": [
+       3,
+       3,
+       3
+      ],
+      "partialWindow": false,
+      "fingerprints": [
+       {
+        "position": 3,
+        "hash": "0dc24f159d6ee4e3",
+        "span": [
+         5,
+         11
+        ]
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "tsx-limit-over",
+   "derivation": "hand",
+   "tags": [
+    "limit",
+    "error",
+    "jsx"
+   ],
+   "description": "17 bytes: input-too-large at offset 0.",
+   "inputBase64": "eCA9IDxhYj5jZDwvYWI+Owo=",
+   "inputText": "x = <ab>cd</ab>;\n",
+   "result": {
+    "status": "error",
+    "error": {
+     "code": "input-too-large",
+     "offset": 0
+    }
+   }
+  }
+ ]
+}

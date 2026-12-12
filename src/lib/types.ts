@@ -114,6 +114,7 @@ export type CompareProfileId =
   | "go-tokens"
   | "rs-tokens"
   | "ts-tokens"
+  | "tsx-tokens"
   | "py-tokens"
   | "text-plain";
 

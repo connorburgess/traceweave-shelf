@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { admitSources, EXTENSIONS, FILE_LIMIT } from "@/lib/fingerprint";
+import { admitSources, EXTENSIONS, FILE_LIMIT, formatExtensions, PROFILE_EXTENSIONS } from "@/lib/fingerprint";
 import type { FingerprintOutput } from "@/lib/fingerprint";
 import { COMPARE_PROFILES } from "@/lib/wasm";
 import type { CompareProfileId } from "@/lib/types";
@@ -81,7 +81,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
           disabled={running} aria-describedby="fingerprint-limits"
           onChange={e => { select(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
         <p id="fingerprint-limits" className="field-hint" style={{ marginBottom: 0 }}>
-          Use {EXTENSIONS[profile]} files with different, lowercase names and no spaces (for example main{EXTENSIONS[profile]}).
+          Use {formatExtensions(profile)} files with different, lowercase names and no spaces (for example main{PROFILE_EXTENSIONS[profile][0]}).
           Up to {FILE_LIMIT} files, 1 MB each. Rename other files first.</p>
       </div>
       <ul>{files.map(f => <li key={f.name}>{f.name} — {f.size.toLocaleString("en-US")} bytes</li>)}</ul>
