@@ -1241,3 +1241,25 @@ input[type="file"] {
   .first-steps li .btn { grid-column: 2; justify-self: start; }
   .nav-group-label { font-size: 0.6rem; }
 }
+
+/* Register: "When you made it" date and optional time, native pickers in either theme. */
+.claimed-date { margin-top: 0.85rem; }
+.claimed-date .claimed-date-hint { margin: 0 0 0.5rem; }
+.claimed-date-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem 0.85rem; }
+.claimed-date-row > div { flex: 1 1 11rem; min-width: 0; max-width: 16rem; }
+.claimed-date-sublabel { display: block; font-size: 0.78rem; color: var(--tw-text-muted); margin-bottom: 0.25rem; }
+.claimed-date input[type="date"],
+.claimed-date input[type="time"] {
+  display: block;
+  min-height: 2.6rem;
+  font-family: var(--tw-font-text);
+  font-variant-numeric: tabular-nums;
+  -webkit-appearance: none;
+  appearance: none;
+}
+[data-theme="light"] .claimed-date input { color-scheme: light; }
+[data-theme="dark"] .claimed-date input { color-scheme: dark; }
+.claimed-date input::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.85; }
+.claimed-date input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+.claimed-date .claimed-date-clear { min-height: 2.6rem; }
+.claimed-date .input[aria-invalid="true"] { border-color: var(--tw-mismatch); }

@@ -16,6 +16,12 @@ import type {
   VerifierPolicy,
 } from "@/lib/types";
 import { subjectLabelError, suggestSubjectLabel } from "@/lib/registration-label";
+import {
+  CLAIMED_DATE_MESSAGES,
+  claimedCreatedAtFromPicker,
+  describeStoredClaim,
+  type ClaimedDateResult,
+} from "@/lib/claimed-date";
 import { runOfflineVerify } from "@/lib/wasm";
 import { ConcreteCard } from "./ConcreteCard";
 import { ArrowUpRightIcon } from "./Icons";
@@ -52,6 +58,15 @@ function labelFromTitle(title: string): string {
   return title.trim() ? suggestSubjectLabel(`${title.trim()}.txt`) : "statement.txt";
 }
 
+const AI_TOOL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+const AI_TOOL_MESSAGE =
+  "AI tool identifier must start with a letter or digit and use only letters, digits, '.', '_', '+', or '-' (max 64 chars).";
+
+/** A half-typed native date or time reads as "" with validity.badInput set. */
+function hasBadInput(el: HTMLInputElement | null | undefined): boolean {
+  return Boolean(el?.validity?.badInput);
+}
+
 export function RegisterTab({
   activeKey,
   policy,
@@ -73,7 +88,13 @@ export function RegisterTab({
   const [mediaCategory, setMediaCategory] = useState<MediaCategory>("writing");
   const [aiDeclared, setAiDeclared] = useState<AiUseDeclared>("none");
   const [aiTool, setAiTool] = useState("");
-  const [claimedCreatedAt, setClaimedCreatedAt] = useState("");
+  // "When you made it": a picked calendar date and optional time; empty means no claim.
+  const [createdDate, setCreatedDate] = useState("");
+  const [createdTime, setCreatedTime] = useState("");
+  // Set when the native picker holds a half-typed value (its value is then "").
+  const [createdPartial, setCreatedPartial] = useState<{ date: boolean; time: boolean }>({ date: false, time: false });
+  const [createdTouched, setCreatedTouched] = useState(false);
+  const [aiToolTouched, setAiToolTouched] = useState(false);
   const [liveSha256, setLiveSha256] = useState<string>("");
   const [isDragging, setIsDragging] = useState(false);
   const [signing, setSigning] = useState(false);
@@ -88,6 +109,35 @@ export function RegisterTab({
   const subjectInputRef = useRef<HTMLInputElement | null>(null);
   const labelError = subjectLabelError(subjectName);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const createdDateRef = useRef<HTMLInputElement | null>(null);
+  const createdTimeRef = useRef<HTMLInputElement | null>(null);
+  const aiToolRef = useRef<HTMLInputElement | null>(null);
+
+  const claimedFor = (partial: { date: boolean; time: boolean }): ClaimedDateResult =>
+    partial.date
+      ? { ok: false, field: "date", message: CLAIMED_DATE_MESSAGES.incompleteDate }
+      : partial.time
+        ? { ok: false, field: "time", message: CLAIMED_DATE_MESSAGES.incompleteTime }
+        : claimedCreatedAtFromPicker(createdDate, createdTime);
+  const claimed = claimedFor(createdPartial);
+  const claimedValue = claimed.ok ? claimed.value : undefined;
+  const createdError = createdTouched && !claimed.ok ? claimed : null;
+  const aiToolAllowed = aiDeclared !== "none" && aiDeclared !== "no-generative-ai";
+  const aiToolError =
+    aiToolAllowed && aiTool.trim() && !AI_TOOL_PATTERN.test(aiTool.trim()) ? AI_TOOL_MESSAGE : null;
+
+  const clearCreated = () => {
+    if (signingGuard.current) return;
+    // A half-typed native value reads as "", so React would not reset it; clear the elements too.
+    if (createdDateRef.current) createdDateRef.current.value = "";
+    if (createdTimeRef.current) createdTimeRef.current.value = "";
+    setCreatedDate("");
+    setCreatedTime("");
+    setCreatedPartial({ date: false, time: false });
+    setCreatedTouched(false);
+    setError(null);
+    createdDateRef.current?.focus();
+  };
 
   useEffect(() => () => { fileRead.current++; }, []);
 
@@ -226,7 +276,7 @@ export function RegisterTab({
       keyid: activeKey?.keyid ?? "local-key-pending",
       keySha256: activeKey?.keySha256 ?? "0".repeat(64),
       registeredAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-      claimedCreatedAt: claimedCreatedAt.trim() || undefined,
+      claimedCreatedAt: claimedValue,
       aiUse,
       timeStatus: "signed-only",
       bundle: {
@@ -252,7 +302,7 @@ export function RegisterTab({
     displayedSha256,
     activeBytes,
     activeKey,
-    claimedCreatedAt,
+    claimedValue,
   ]);
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -288,28 +338,26 @@ export function RegisterTab({
     // Sign exactly the reviewed field value; never trim, default or normalize here.
     const finalSubject = subjectName;
 
-    let normalizedCreatedAt: string | undefined;
-    if (claimedCreatedAt.trim()) {
-      const parsed = new Date(claimedCreatedAt.trim());
-      if (Number.isNaN(parsed.getTime())) {
-        setError("Claimed creation time must be a valid date or ISO-8601 UTC timestamp.");
-        return;
-      }
-      normalizedCreatedAt = parsed.toISOString().replace(/\.\d{3}Z$/, "Z");
-    }
-
+    // Same order as the fields on screen, so focus moves to the first one to fix.
     const trimmedTool = aiTool.trim();
-    if (
-      aiDeclared !== "none" &&
-      aiDeclared !== "no-generative-ai" &&
-      trimmedTool &&
-      !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(trimmedTool)
-    ) {
-      setError(
-        "AI tool identifier must start with a letter or digit and use only letters, digits, '.', '_', '+', or '-' (max 64 chars).",
-      );
+    if (aiToolError) {
+      setAiToolTouched(true);
+      setError("Check the AI tool identifier before signing.");
+      aiToolRef.current?.focus();
       return;
     }
+
+    // Read the pickers now: a half-typed value fires no change event.
+    const partial = { date: hasBadInput(createdDateRef.current), time: hasBadInput(createdTimeRef.current) };
+    setCreatedPartial(partial);
+    const claim = claimedFor(partial);
+    if (!claim.ok) {
+      setCreatedTouched(true);
+      setError("Check the date you made it before signing, or clear it.");
+      (claim.field === "time" ? createdTimeRef : createdDateRef).current?.focus();
+      return;
+    }
+    const normalizedCreatedAt = claim.value;
 
     const aiUse: DeclaredAiUse | undefined =
       aiDeclared === "none"
@@ -410,7 +458,7 @@ export function RegisterTab({
           }}
         >
           <fieldset className="registration-fields" disabled={signing}>
-          <div style={{ display: "flex", gap: "0.4rem", marginBottom: "1rem" }}>
+          <div role="group" aria-label="What to register" style={{ display: "flex", gap: "0.4rem", marginBottom: "1rem" }}>
             <button
               type="button"
               className="filter-btn"
@@ -518,6 +566,7 @@ export function RegisterTab({
               <textarea
                 id="reg-text"
                 className="textarea mono"
+                aria-describedby="reg-text-hint"
                 value={textInput}
                 onChange={(e) => {
                   if (signingGuard.current) return;
@@ -526,7 +575,7 @@ export function RegisterTab({
                 }}
                 placeholder="Paste or type the text to register…"
               />
-              <span className="field-hint" title={`${(activeBytes?.byteLength ?? 0).toLocaleString("en-US")} of ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes`}>
+              <span id="reg-text-hint" className="field-hint" title={`${(activeBytes?.byteLength ?? 0).toLocaleString("en-US")} of ${REGISTER_TEXT_LIMIT.toLocaleString("en-US")} UTF-8 bytes`}>
                 {formatSize(activeBytes?.byteLength ?? 0)} of {formatSize(REGISTER_TEXT_LIMIT)}. Shelf signs exactly these characters; changing even a space makes a different record.
                 {textInput.includes("\r\n") ? " Windows line endings (CRLF) detected." : ""}
               </span>
@@ -651,33 +700,98 @@ export function RegisterTab({
               </label>
               <input
                 id="reg-ai-tool"
+                ref={aiToolRef}
                 className="input mono"
                 type="text"
                 placeholder="e.g. izotope-rx-11"
+                aria-describedby={`reg-ai-tool-hint${aiToolTouched && aiToolError ? " reg-ai-tool-error" : ""}`}
+                aria-invalid={aiToolTouched && Boolean(aiToolError)}
+                onBlur={() => { if (!signingGuard.current) setAiToolTouched(true); }}
                 value={aiTool}
                 onChange={(e) => !signingGuard.current && setAiTool(e.target.value)}
               />
-              <span className="field-hint">
+              <span id="reg-ai-tool-hint" className="field-hint">
                 Single token using letters, digits, <span className="mono">. _ + -</span> (no spaces).
               </span>
+              {aiToolTouched && aiToolError && <p id="reg-ai-tool-error" className="field-error">{aiToolError}</p>}
             </div>
           )}
 
-          <div style={{ marginTop: "0.85rem" }}>
-            <label htmlFor="reg-created" className="field-label">
+          <div className="claimed-date" role="group" aria-labelledby="reg-created-legend" aria-describedby="reg-created-hint">
+            <div id="reg-created-legend" className="field-label">
               When you made it (optional · declared, not checked)
-            </label>
-            <input
-              id="reg-created"
-              className="input mono"
-              type="text"
-              placeholder="e.g. 2026-11-25 or 2026-11-25T12:00:00Z"
-              aria-describedby="reg-created-hint"
-              value={claimedCreatedAt}
-              onChange={(e) => !signingGuard.current && setClaimedCreatedAt(e.target.value)}
-            />
-            <p id="reg-created-hint" className="field-hint">
-              A date (UTC). It is saved as your claim; Shelf cannot prove when the work was made.
+            </div>
+            <p id="reg-created-hint" className="field-hint claimed-date-hint">
+              Pick the day on your calendar; adding a time is optional. It is saved as your claim;
+              Shelf cannot prove when the work was made.
+            </p>
+            <div className="claimed-date-row">
+              <div>
+                <label htmlFor="reg-created" className="claimed-date-sublabel">Date</label>
+                <input
+                  id="reg-created"
+                  ref={createdDateRef}
+                  className="input"
+                  type="date"
+                  aria-describedby={`reg-created-stored${createdError?.field === "date" ? " reg-created-error" : ""}`}
+                  aria-invalid={createdError?.field === "date"}
+                  value={createdDate}
+                  onChange={(e) => {
+                    if (signingGuard.current) return;
+                    const value = e.target.value;
+                    const partial = hasBadInput(e.target);
+                    setCreatedDate(value);
+                    setCreatedPartial((p) => ({ ...p, date: partial }));
+                    // Removing the date removes the time with it.
+                    if (!value && !partial) {
+                      setCreatedTime("");
+                      setCreatedPartial({ date: false, time: false });
+                    }
+                  }}
+                  onBlur={(e) => {
+                    if (signingGuard.current) return;
+                    const partial = hasBadInput(e.target);
+                    setCreatedPartial((p) => ({ ...p, date: partial }));
+                    if (partial) setCreatedTouched(true);
+                  }}
+                />
+              </div>
+              {(createdDate || createdTime || createdPartial.time) && (
+                <div>
+                  <label htmlFor="reg-created-time" className="claimed-date-sublabel">Time (optional, your local time)</label>
+                  <input
+                    id="reg-created-time"
+                    ref={createdTimeRef}
+                    className="input"
+                    type="time"
+                    aria-describedby={`reg-created-stored${createdError?.field === "time" ? " reg-created-error" : ""}`}
+                    aria-invalid={createdError?.field === "time"}
+                    value={createdTime}
+                    onChange={(e) => {
+                      if (signingGuard.current) return;
+                      setCreatedTime(e.target.value);
+                      setCreatedPartial((p) => ({ ...p, time: hasBadInput(e.target) }));
+                    }}
+                    onBlur={(e) => {
+                      if (signingGuard.current) return;
+                      const partial = hasBadInput(e.target);
+                      setCreatedPartial((p) => ({ ...p, time: partial }));
+                      if (partial) setCreatedTouched(true);
+                    }}
+                  />
+                </div>
+              )}
+              {(createdDate || createdTime || createdPartial.date || createdPartial.time) && (
+                <button type="button" className="btn btn-sm claimed-date-clear" onClick={clearCreated}>
+                  Clear date
+                </button>
+              )}
+            </div>
+            {createdError && <p id="reg-created-error" className="field-error">{createdError.message}</p>}
+            <p id="reg-created-stored" className="field-hint" aria-live="polite">
+              {claimedValue
+                ? <>Saved in the record as <strong>{describeStoredClaim(claimedValue)}</strong>{createdTime ? " (your local time, converted to UTC)." : " (the start of that day in UTC)."}</>
+                : createdError ? null : "Leave it empty to make no claim about when you made it."}
             </p>
           </div>
 
