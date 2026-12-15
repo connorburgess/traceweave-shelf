@@ -80,12 +80,12 @@ try {
  await key('Enter');
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Download catalogue').focus()`);await key('Enter');
- await waitDownload('go-tokens.catalogue.json');
- const bytes=fs.readFileSync(download+'/go-tokens.catalogue.json');
+ await waitDownload('case.go.go-tokens.catalogue.json');
+ const bytes=fs.readFileSync(download+'/case.go.go-tokens.catalogue.json');
  await key('Tab');assert.equal(await evaluate('document.activeElement.textContent'),'Download exact configuration');await key('Enter');
- await waitDownload('go-tokens.config.json');
+ await waitDownload('case.go.go-tokens.config.json');
  const nativeOut=path.join(tmp,'native.catalogue.json');
- oracle.buildCatalogue(download+'/go-tokens.config.json',[['case.go',source]],nativeOut);const native=fs.readFileSync(nativeOut);assert.deepEqual(bytes,native);
+ oracle.buildCatalogue(download+'/case.go.go-tokens.config.json',[['case.go',source]],nativeOut);const native=fs.readFileSync(nativeOut);assert.deepEqual(bytes,native);
  // FP-1: refusal must precede reads, worker creation, readiness and exports.
  await evaluate(`(()=>{window.__fpProbe={workers:0,reads:0};const W=window.Worker;window.Worker=class extends W{constructor(...args){super(...args);window.__fpProbe.workers++;}};const slice=File.prototype.slice;File.prototype.slice=function(...args){window.__fpProbe.reads++;return slice.apply(this,args);};})()`);
  const idRefusals=['Foo.go','two words.go','é.go','--flag.go','a'.repeat(62)+'.go'];

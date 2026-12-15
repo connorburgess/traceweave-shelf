@@ -23,6 +23,10 @@ oracle.buildCatalogue(extraction,[['case.go',source]],reference);
 oracle.buildCatalogue(extraction,[['case.go',source]],candidate);
 const expected=path.join(tmp,'expected.body.json');oracle.compareBody(comparison,reference,candidate,expected);
 const fullReport=path.join(tmp,'expected.report.json');if(oracle.native)oracle.compareReport(comparison,reference,candidate,fullReport);
+// P1: a different candidate gives a report whose two catalogues can be swapped by mistake.
+const otherSource=path.join(tmp,'other.go');fs.writeFileSync(otherSource,'package other\nfunc Scale(v int) int { return v*3+1 }\nfunc Shift(v int) int { return v-7 }\n');
+const other=path.join(tmp,'other.json');oracle.buildCatalogue(extraction,[['other.go',otherSource]],other);
+const otherBody=path.join(tmp,'other.body.json');oracle.compareBody(comparison,reference,other,otherBody);
 const alteredConfig=path.join(tmp,'changed-config.json');const changed=JSON.parse(fs.readFileSync(comparison));changed.mergeGap++;fs.writeFileSync(alteredConfig,JSON.stringify(changed)+'\n');
 const requests=[];
 let failWasm=false;
@@ -84,33 +88,49 @@ try {
  await run();await wait(`document.body.innerText.includes('Select existing report/body')`);
  assert.deepEqual(await evaluate(`({...window.__replayProbe})`),{workers:0,reads:0});
  const deps=async()=>{await select('#replay-config',[comparison]);await select('#replay-reference',[reference]);await select('#replay-candidate',[candidate]);};
- await deps();await select('#replay-loaded',[expected]);await run();await wait(`document.body.innerText.includes('Digest reproduced.')`);
+ assert.equal(await evaluate(`!!document.querySelector('#replay-kind')`),false);
+ await deps();await select('#replay-loaded',[expected]);await run();await wait(`document.querySelector('[role="status"]').textContent==='Reproduced.'`);
+ // P3: one headline; digests sit under Technical details.
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('h2')).filter(h=>/reproduced/i.test(h.textContent)).map(h=>h.textContent).join('|')`),'Reproduced: these files give exactly the same report ✓');
+ assert.equal(await evaluate(`document.body.innerText.split('Reproduced').length-1`),2);
+ assert.equal(await evaluate(`document.body.innerText.includes('Recomputed bodySha256')`),false);
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('details')).some(d=>d.textContent.includes('Recomputed bodySha256'))`),true);
+ assert(await evaluate(`document.body.innerText.includes('Reproducing a report is separate from what the comparison found. The recomputed comparison status is compared.')`));
  await focus('Download recomputed body');await key('Enter');await waitDownload('replayed.body.json');assert.deepEqual(fs.readFileSync(download+'/replayed.body.json'),fs.readFileSync(expected));
  // Path format is explicit and clears prior inputs/output. Full reports come only from the native CLI.
  if(oracle.native){
- await evaluate(`(()=>{const s=document.querySelector('#replay-kind');s.value='report';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
- await wait(`document.querySelector('#replay-kind').value==='report'`);
+ await select('#replay-loaded',[fullReport]);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
- await deps();await select('#replay-loaded',[fullReport]);await run();await wait(`document.body.innerText.includes('Digest reproduced.')`);
+ await run();await wait(`document.querySelector('[role="status"]').textContent==='Reproduced.'`);
+ assert(await evaluate(`document.body.innerText.includes('Saved report format: full report')||Array.from(document.querySelectorAll('details')).some(d=>d.textContent.includes('Saved report format: full report'))`));
  events.splice(0,events.length);fs.unlinkSync(download+'/replayed.body.json');await focus('Download recomputed body');await key('Enter');await waitDownload('replayed.body.json');assert.deepEqual(fs.readFileSync(download+'/replayed.body.json'),fs.readFileSync(expected));
  }
  await select('#replay-config',[alteredConfig]);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
- await run();await wait(`document.body.innerText.includes('Digest mismatch.')`);
+ await run();await wait(`document.querySelector('[role="status"]').textContent==='Not reproduced.'`);
+ // P1: the changed file is named, and only that one.
+ assert(await evaluate(`document.body.innerText.includes('Comparison configuration (changed-config.json) isn’t the one the report was made from.')`));
+ assert.equal(await evaluate(`(t=>t.includes('Reference catalogue (')||t.includes('Candidate catalogue ('))(document.body.innerText.slice(document.body.innerText.indexOf('Not reproduced:')))`),false);
+ // P1: swapped catalogues are named as a likely swap.
+ await select('#replay-config',[comparison]);await select('#replay-loaded',[otherBody]);await select('#replay-reference',[other]);await select('#replay-candidate',[reference]);
+ await run();await wait(`document.querySelector('[role="status"]').textContent==='Not reproduced.'`);
+ assert(await evaluate(`document.body.innerText.includes('Reference catalogue (other.json) isn’t the one the report was made from. It matches the report’s candidate catalogue: were they swapped?')`));
+ assert(await evaluate(`document.body.innerText.includes('Candidate catalogue (reference.json) isn’t the one the report was made from. It matches the report’s reference catalogue: were they swapped?')`));
+ await select('#replay-loaded',[expected]);await select('#replay-reference',[reference]);await select('#replay-candidate',[candidate]);
  // Malformed dependency is honestly rendered as rejected, distinct from equality.
  const bad=path.join(tmp,'bad.json');fs.writeFileSync(bad,'{"__proto__":{"x":"<img src=x onerror=alert(1)>"}}');
- await select('#replay-config',[comparison]);await select('#replay-candidate',[bad]);await run();await wait(`document.body.innerText.includes('Recomputed engine status: rejected')`);
+ await select('#replay-config',[comparison]);await select('#replay-candidate',[bad]);await run();await wait(`document.body.innerText.includes('The recomputed comparison status is rejected (reason code malformed-catalogue)')`);
  assert.equal(await evaluate(`document.querySelector('pre').querySelectorAll('img,script').length`),0);
- await select('#replay-candidate',[candidate]);await select('#replay-loaded',[bad]);await run();await wait(`document.body.innerText.includes('Invalid ${oracle.native?'report':'body'}:')`);
+ await select('#replay-candidate',[candidate]);await select('#replay-loaded',[bad]);await run();await wait(`document.body.innerText.includes('is not a Traceweave report or report body')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
  await select('#replay-loaded',[oracle.native?fullReport:expected]);holdWasm=true;await run();
  for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
  await focus('Cancel replay');await key('Enter');await wait(`document.body.innerText.includes('Cancelled. No replay output')`);
  holdWasm=false;for(const res of held)if(!res.destroyed)res.end(fs.readFileSync(path.join(root,'out/wasm/tw_wasm.wasm')));
  await delay(300);assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
- failWasm=true;await run();await wait(`!!document.querySelector('[role="alert"]')`);failWasm=false;await run();await wait(`document.body.innerText.includes('Digest reproduced.')`);
+ failWasm=true;await run();await wait(`!!document.querySelector('[role="alert"]')`);failWasm=false;await run();await wait(`document.querySelector('[role="status"]').textContent==='Reproduced.'`);
  const large=path.join(tmp,'large.json');fs.writeFileSync(large,Buffer.alloc(8388609));await select('#replay-loaded',[large]);await wait(`document.body.innerText.includes('refused before reading')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
- const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bodyAndFullReportReplay:oracle.native,exactDownloadByteEquality:true,bodySha256:createHash('sha256').update(fs.readFileSync(expected)).digest('hex'),changedConfigMismatch:true,malformedDependencyRejected:true,malformedLoadedReportRefused:true,missingDependencyBeforeWorker:true,oversizeEarlyRefusal:true,staleOutputInvalidated:true,assetCancellation:true,assetFailureRetry:true,noHtmlElementsInPreview:true,keyboard:['Enter navigation','Enter replay both formats','Enter download both formats','Enter Cancel'],limitations:['CDP file injection substitutes for chooser','No full keyboard-only/AT/visual acceptance','Controlled asset-load cancellation only','Loopback correctness, not OS network denial'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
+ const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bodyAndFullReportReplay:oracle.native,exactDownloadByteEquality:true,bodySha256:createHash('sha256').update(fs.readFileSync(expected)).digest('hex'),changedConfigMismatch:true,changedFileNamed:true,swappedCataloguesNamed:true,formatDetectedWithoutSelect:true,singleHeadline:true,malformedDependencyRejected:true,malformedLoadedReportRefused:true,missingDependencyBeforeWorker:true,oversizeEarlyRefusal:true,staleOutputInvalidated:true,assetCancellation:true,assetFailureRetry:true,noHtmlElementsInPreview:true,keyboard:['Enter navigation','Enter replay both formats','Enter download both formats','Enter Cancel'],limitations:['CDP file injection substitutes for chooser','No full keyboard-only/AT/visual acceptance','Controlled asset-load cancellation only','Loopback correctness, not OS network denial'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
  assert.equal(report.exceptions.length,0);retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}
