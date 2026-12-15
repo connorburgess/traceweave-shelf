@@ -8,15 +8,18 @@ import {
   generateSampleShelfCards,
   loadLastBackupAt,
   loadLookbackDays,
+  loadRestoredBackup,
   loadStoredCards,
   loadStoredKeys,
   loadTrustedKeys,
   saveLastBackupAt,
   saveLookbackDays,
+  saveRestoredBackup,
   saveStoredCards,
   saveStoredKeys,
   saveTrustedKeys,
 } from "@/lib/storage";
+import type { RestoredBackupMarker } from "@/lib/card-display";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { TestingPageTab } from "./TestingPageTab";
 import { FingerprintTab } from "./FingerprintTab";
@@ -26,7 +29,7 @@ import { CompareTab } from "./CompareTab";
 import { ArrowUpRightIcon, KeyIcon, ThemeIcon } from "./Icons";
 import { KeysBackupDrawer } from "./KeysBackupDrawer";
 import { RegisterTab } from "./RegisterTab";
-import { ShelfTab } from "./ShelfTab";
+import { ShelfTab, type RemovedCard } from "./ShelfTab";
 import { VerifyTab } from "./VerifyTab";
 
 import { CoreJobLease } from "@/lib/core-job";
@@ -107,6 +110,7 @@ export function ShelfApp() {
   const [trustedKeys, setTrustedKeys] = useState<string[]>([]);
   const [lookbackDays, setLookbackDays] = useState<number>(30);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  const [restoredBackup, setRestoredBackup] = useState<RestoredBackupMarker | null>(null);
 
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [preloadedVerifyCard, setPreloadedVerifyCard] = useState<ShelfCard | null>(null);
@@ -124,6 +128,7 @@ export function ShelfApp() {
       setTrustedKeys(loadTrustedKeys());
       setLookbackDays(loadLookbackDays());
       setLastBackupAt(loadLastBackupAt());
+      setRestoredBackup(loadRestoredBackup());
       try {
         setKeyNoticeDismissed(window.localStorage.getItem(KEY_NOTICE_DISMISSED) === "1");
       } catch {
@@ -263,6 +268,17 @@ export function ShelfApp() {
     setCards(next);
   };
 
+  // Undo after Remove: each card goes back to the place it was removed from.
+  const handleRestoreCards = (removed: RemovedCard[]) => {
+    const next = [...cards];
+    for (const { card, index } of [...removed].reverse()) {
+      if (next.some((c) => c.id === card.id)) continue;
+      next.splice(Math.min(index, next.length), 0, card);
+    }
+    saveStoredCards(next);
+    setCards(next);
+  };
+
   const handleVerifyCard = (card: ShelfCard) => {
     setPreloadedVerifyCard(card);
     selectTab("verify");
@@ -294,6 +310,18 @@ export function ShelfApp() {
     setCards(payload.cards);
     setTrustedKeys(payload.trustedKeys);
     setLookbackDays(payload.compromiseLookbackDays);
+    // The restored cards are in a backup already; only cards added after this need a new one.
+    const marker: RestoredBackupMarker = {
+      restoredAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+      backupExportedAt: payload.exportedAt,
+      cardIds: payload.cards.map((c) => c.id),
+    };
+    try {
+      saveRestoredBackup(marker);
+    } catch {
+      // The restore itself succeeded; the marker then lasts for this visit only.
+    }
+    setRestoredBackup(marker);
     // Restored keys were not created here, and the user already has a backup.
     dismissKeyNotice();
   };
@@ -335,6 +363,9 @@ export function ShelfApp() {
             onBackUpKey={() => setDrawerOpen(true)}
             onVerifyCard={handleVerifyCard}
             onDeleteCard={handleDeleteCard}
+            onRestoreCards={handleRestoreCards}
+            hasKey={keys.length > 0}
+            ownKeyIds={keys.map((k) => k.keyid)}
           />
         );
       case "register":
@@ -608,6 +639,7 @@ export function ShelfApp() {
         trustedKeys={trustedKeys}
         lookbackDays={lookbackDays}
         lastBackupAt={lastBackupAt}
+        restoredBackup={restoredBackup}
         onGenerateNewKey={handleGenerateNewKey}
         onAddTrustedKey={(sha) => {
           const next = Array.from(new Set([...trustedKeys, sha]));

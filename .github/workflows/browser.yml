@@ -57,6 +57,11 @@ jobs:
         env:
           CHROME_BIN: /usr/bin/google-chrome
           SHELF_UX_EVIDENCE_DIR: ${{ runner.temp }}/claimed-date
+      - name: Shelf cards (dates, sort, menu, details, download name, undo, restore)
+        if: ${{ !cancelled() }}
+        run: node tests/shelf-cards/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       # Without TRACEWEAVE_CLI these three use the pinned WASM under Node as the oracle (tests/support/engine-oracle.mjs).
       - name: Fingerprint
         if: ${{ !cancelled() }}

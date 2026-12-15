@@ -7,6 +7,7 @@ import {
   checkFileSizeBeforeRead,
   utf8ByteLength,
 } from "@/lib/input-limits";
+import { backupStatusText, type RestoredBackupMarker } from "@/lib/card-display";
 import { exportBackupPayload, parseBackupPayload } from "@/lib/storage";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { CloseIcon, CopyIcon, DownloadIcon } from "./Icons";
@@ -39,6 +40,8 @@ interface KeysBackupDrawerProps {
   trustedKeys: string[];
   lookbackDays: number;
   lastBackupAt: string | null;
+  /** The last restore from a backup file here, if any (see backupStatusText in card-display). */
+  restoredBackup?: RestoredBackupMarker | null;
   onGenerateNewKey: () => Promise<void>;
   onAddTrustedKey: (sha256: string) => void;
   onRemoveTrustedKey: (sha256: string) => void;
@@ -56,6 +59,7 @@ export function KeysBackupDrawer({
   trustedKeys,
   lookbackDays,
   lastBackupAt,
+  restoredBackup = null,
   onGenerateNewKey,
   onAddTrustedKey,
   onRemoveTrustedKey,
@@ -259,7 +263,7 @@ export function KeysBackupDrawer({
             Export a backup to keep a separate copy or move to another device.
           </p>
           <div className="mono" style={{ fontSize: "0.75rem", color: "var(--tw-text-muted)" }}>
-            {lastBackupAt ? `Last backup exported: ${lastBackupAt}` : "No backup exported from this browser yet."}
+            {backupStatusText(lastBackupAt, restoredBackup, cards)}
           </div>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <button type="button" className="btn btn-primary btn-sm" onClick={handleExportBackup}>

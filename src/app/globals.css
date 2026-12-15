@@ -583,6 +583,9 @@ input[type="file"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.15rem;
+  /* A card's details follow it in the DOM and span the row; "dense" lets the next card
+     fill the space beside the card, so the details open directly under its row. */
+  grid-auto-flow: row dense;
 }
 
 /* Cast Concrete Split-Slab Card */
@@ -590,7 +593,8 @@ input[type="file"] {
   position: relative;
   border: 1px solid var(--tw-slab-border);
   border-radius: var(--tw-radius-md);
-  overflow: hidden;
+  /* Visible, so the More menu is not clipped; the upper slab clips its own marks. */
+  overflow: visible;
   background: var(--tw-slab-upper-top);
   display: flex;
   flex-direction: column;
@@ -598,6 +602,7 @@ input[type="file"] {
 
 .concrete-slab-upper {
   position: relative;
+  overflow: hidden;
   padding: 1.05rem 1.1rem 0.95rem;
   background:
     linear-gradient(165deg, var(--tw-slab-upper-top) 0%, var(--tw-slab-upper-bot) 100%);
@@ -1015,11 +1020,13 @@ input[type="file"] {
   gap: 0.65rem;
 }
 
+/* Illustrations, not controls: no frame or fill that reads as a button. */
+.specimen-strip {
+  margin: 0;
+}
+
 .specimen-strip-item {
-  border: 1px solid var(--tw-border);
-  border-radius: var(--tw-radius-md);
   overflow: hidden;
-  background: var(--tw-surface);
 }
 
 .specimen-strip-item img {
@@ -1033,14 +1040,23 @@ input[type="file"] {
   filter: brightness(0.84) contrast(1.06);
 }
 
+.specimen-strip-item img {
+  border-radius: var(--tw-radius-md);
+}
+
 .specimen-strip-cap {
-  padding: 0.3rem 0.45rem;
+  padding: 0.3rem 0 0;
   font-family: var(--tw-font-mono);
   font-size: 0.68rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--tw-text-muted);
-  border-top: 1px solid var(--tw-border);
+}
+
+.specimen-strip-caption {
+  grid-column: 1 / -1;
+  font-size: 0.8rem;
+  color: var(--tw-text-muted);
 }
 
 @media (max-width: 960px) {
@@ -1277,3 +1293,92 @@ input[type="file"] {
 .claimed-date input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .claimed-date .claimed-date-clear { min-height: 2.6rem; }
 .claimed-date .input[aria-invalid="true"] { border-color: var(--tw-mismatch); }
+
+/* Shelf cards: status lines, dates, actions, details, undo (B4) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.concrete-limits-line { margin-top: 0.1rem; font-size: 0.8rem; color: var(--tw-text-muted); line-height: 1.4; }
+.concrete-claim-line { margin-top: 0.35rem; font-size: 0.78rem; color: var(--tw-text-muted); line-height: 1.35; }
+.concrete-card-inspected { border-color: var(--tw-accent); box-shadow: 0 0 0 1px var(--tw-accent); }
+.concrete-actions { align-items: center; }
+.card-menu { position: relative; margin-left: auto; }
+.card-menu-caret { font-size: 0.7rem; margin-left: 0.15rem; }
+.card-menu-list {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 20;
+  min-width: 13rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.25rem;
+  border: 1px solid var(--tw-border-strong);
+  border-radius: var(--tw-radius-md);
+  background: var(--tw-surface-raised);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.card-menu-item {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  background: none;
+  color: var(--tw-text);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.card-menu-item:hover,
+.card-menu-item:focus { background: var(--tw-surface); }
+.card-menu-item:focus { outline: none; }
+.card-menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--tw-accent); }
+.card-menu-item-danger { color: var(--tw-mismatch); }
+.record-panel-inline { grid-column: 1 / -1; margin: 0; }
+.facts-table { width: 100%; border-collapse: collapse; margin: 0 0 1rem; font-size: 0.85rem; }
+.facts-table th,
+.facts-table td { text-align: left; vertical-align: top; padding: 0.45rem 0.6rem 0.45rem 0; border-bottom: 1px solid var(--tw-border); }
+.facts-table th { width: 9.5rem; font-weight: 500; color: var(--tw-text-muted); white-space: nowrap; }
+.facts-break { word-break: break-all; }
+.facts-raw { display: block; font-size: 0.72rem; color: var(--tw-text-muted); }
+.toolbar-end { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.sort-control { display: flex; align-items: center; gap: 0.4rem; font-size: 0.84rem; color: var(--tw-text-muted); }
+.sort-control select { width: auto; }
+.first-step-later .first-step-num,
+.first-step-later strong { opacity: 0.55; }
+.undo-toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  /* Above the sticky header, below the Keys & Backup drawer. */
+  z-index: 40;
+  width: min(36rem, calc(100vw - 2rem));
+}
+.undo-toast {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--tw-border-strong);
+  border-radius: var(--tw-radius-md);
+  background: var(--tw-surface-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+.undo-toast-text { flex: 1 1 14rem; margin: 0; font-size: 0.88rem; }
+.undo-toast-hint { color: var(--tw-text-muted); }
+.undo-toast-actions { display: flex; gap: 0.4rem; align-items: center; }
+@media (max-width: 600px) {
+  .facts-table th { width: 6.5rem; white-space: normal; }
+  .toolbar-end { width: 100%; }
+}
