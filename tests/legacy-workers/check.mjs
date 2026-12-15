@@ -154,11 +154,16 @@ try{
   tab.primary().props.onClick();tab.render();assert.equal(state.workers.length,4);assert(!lease.busy);assert(tab.page().includes('Reference input exceeds the 1,048,576-byte limit'));counts.compareTab++;
  }
  {
-  // Tab change: ShelfApp calls lease.cancelActive(), then unmounts the tab.
+  // Tab change: ShelfApp calls lease.stopRunning() and keeps the tab mounted but hidden.
+  // The running job ends, the tab says why, and Start works again when the user comes back.
   const lease=new CoreJobLease(),tab=mount('CompareTab',{lease});
   tab.primary().props.onClick();tab.render();const w=tab.state.workers[0],late=w.onmessage;
-  lease.cancelActive();assert(!lease.busy);assert.equal(w.terminated,1);
+  lease.stopRunning();tab.render();assert(!lease.busy);assert.equal(w.terminated,1);
+  assert(tab.page().includes('Stopped because you left this tab'));assert.equal(tab.primary().props.disabled,false);
   late({data:{result:report('after-tab-change')}});tab.render();assert(!tab.page().includes('after-tab-change'));
+  // A result that finished before leaving is still there after leaving and coming back.
+  tab.primary().props.onClick();tab.render();tab.state.workers[1].onmessage({data:{result:report('kept-sha')}});tab.render();
+  lease.stopRunning();tab.render();assert(tab.page().includes('kept-sha'));
   tab.unmount();late({data:{result:report('after-unmount')}});counts.compareTab++;
  }
  {
@@ -212,8 +217,20 @@ try{
   assert.equal(state.workers.length,1);assert(lease.busy);
   const sent=state.workers[0].sent[0];assert.equal(sent.bundleJson,JSON.stringify(card.bundle,null,2));assert.deepEqual(Array.from(sent.artifactBytes),Array.from(new TextEncoder().encode('sample text')));
   assert.equal(tab.button('sample.txt').props.disabled,true);
-  const late=state.workers[0].onmessage;lease.cancelActive();assert(!lease.busy);assert.equal(state.workers[0].terminated,1);
+  const late=state.workers[0].onmessage;lease.stopRunning();assert(!lease.busy);assert.equal(state.workers[0].terminated,1);
   late({data:{result:verified('preloaded after tab change')}});tab.render();assert(!tab.page().includes('preloaded after tab change'));
+  assert(tab.page().includes('Stopped because you left this tab'));
+  tab.unmount();counts.verifyTab++;
+ }
+ {
+  // Hidden Verify starts no automatic check; it runs once the tab is shown, and not again on a later return.
+  const lease=new CoreJobLease(),props={cards:[card],policy:testPolicy,preloadedCard:card,lease,shown:false},tab=mount('VerifyTab',props);const {state}=tab;
+  await flush();tab.render();await flush();assert.equal(state.workers.length,0);assert(!lease.busy);
+  props.policy={trustedKeys:['hidden-change'],quorum:2};tab.render();await flush();assert.equal(state.workers.length,0,'policy change while hidden starts nothing');
+  props.shown=true;tab.render();await flush();tab.render();assert.equal(state.workers.length,1);assert(lease.busy);
+  state.workers[0].onmessage({data:{result:verified('shown record text')}});tab.render();
+  props.shown=false;tab.render();await flush();props.shown=true;tab.render();await flush();tab.render();
+  assert.equal(state.workers.length,1,'returning does not check again');assert(tab.page().includes('shown record text'));
   tab.unmount();counts.verifyTab++;
  }
  {
@@ -242,11 +259,11 @@ try{
   await flush();assert(lease2.busy);const w=tab2.state.workers[0];tab2.unmount();assert(!lease2.busy);assert.equal(w.terminated,1);w.onmessage({data:{result:verified('x')}});counts.verifyTab++;
  }
 
- // ShelfApp passes the shared lease to both tabs and cancels it on any tab change.
+ // ShelfApp passes the shared lease to both tabs and stops its running job on any tab change.
  const app=fs.readFileSync(path.join(root,'src/components/ShelfApp.tsx'),'utf8');
  assert(app.includes('<CompareTab lease={coreLease} />'));assert(/<VerifyTab[^>]*lease=\{coreLease\}/s.test(app));
- assert(app.includes('if(tab!==activeTab)coreLease.cancelActive();'));
- assert(/activeTab === "register" && \(\s*<RegisterTab(?![^>]*lease)/s.test(app),'Register stays off the lease');counts.app++;
+ assert(app.includes('if(tab!==activeTab){coreLease.stopRunning();'));
+ assert(/case "register":[^<]*<RegisterTab(?![^>]*lease)/s.test(app),'Register stays off the lease');counts.app++;
 
  console.log(JSON.stringify({scope:'pinned-WASM byte identity against the pre-worker path, and mocked component lifecycle; no browser runs',baseline:BASELINE,counts},null,2));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

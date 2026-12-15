@@ -9,7 +9,7 @@ import "@fontsource/ibm-plex-sans/700.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Traceweave Shelf — Local Registration, Verification & Fingerprint Comparison",
+  // No title here: ShelfApp renders the <title> so it can follow the selected tab.
   description:
     "Static, local-first browser workspace for signing exact bytes, verifying Traceweave registration bundles, and comparing token or text fingerprints offline.",
   icons: {

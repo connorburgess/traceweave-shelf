@@ -12,7 +12,7 @@ import type { ShelfCard, VerificationResultJson, VerifierPolicy } from "@/lib/ty
 import { describeVerificationError, summarizeVerification } from "@/lib/verification-summary";
 import type { OfflineVerifyInput, OfflineVerifyOutput } from "@/lib/wasm";
 import type { CoreJobLease } from "@/lib/core-job";
-import { useCoreJob } from "@/lib/use-core-job";
+import { STOPPED_ON_LEAVE, useCoreJob } from "@/lib/use-core-job";
 import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";
 
@@ -30,6 +30,8 @@ interface VerifyTabProps {
   policy: VerifierPolicy;
   preloadedCard: ShelfCard | null;
   lease: CoreJobLease;
+  /** False while the tab is hidden: the automatic check of a preloaded card waits until it is shown. */
+  shown?: boolean;
 }
 
 export function VerifyTab({
@@ -37,6 +39,7 @@ export function VerifyTab({
   policy,
   preloadedCard,
   lease,
+  shown = true,
 }: VerifyTabProps) {
   const [bundleJson, setBundleJson] = useState(() =>
     preloadedCard ? JSON.stringify(preloadedCard.bundle, null, 2) : "",
@@ -208,8 +211,12 @@ export function VerifyTab({
     );
   };
 
+  // The preloaded card and policy the automatic check last ran for. Returning to the tab does
+  // not check again unless the policy changed while it was hidden or the check was stopped.
+  const autoChecked = useRef<{ card: ShelfCard; policy: VerifierPolicy } | null>(null);
   useEffect(() => {
-    if (!preloadedCard) return;
+    if (!preloadedCard || !shown) return;
+    if (autoChecked.current?.card === preloadedCard && autoChecked.current.policy === policy) return;
     let cancelled = false;
     const json = JSON.stringify(preloadedCard.bundle, null, 2);
     const bytes = preloadedBytes;
@@ -221,6 +228,7 @@ export function VerifyTab({
     Promise.resolve().then(() => {
       if (cancelled) return;
       invalidate();
+      autoChecked.current = { card: preloadedCard, policy: checkedPolicy };
       startVerify(
         json,
         bytes,
@@ -230,14 +238,17 @@ export function VerifyTab({
           setResult({...out, checkedBundle: json, checkedArtifact: bytes, checkedSimulated: false, checkedPolicy});
           setError(null);
         },
-        (message) => setError(message),
+        (message) => {
+          if (message === STOPPED_ON_LEAVE) autoChecked.current = null;
+          setError(message);
+        },
       );
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preloadedCard, policy, preloadedBytes]);
+  }, [preloadedCard, policy, preloadedBytes, shown]);
 
   const handleLoadCard = (card: ShelfCard) => {
     if (running) return;

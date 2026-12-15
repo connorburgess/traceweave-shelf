@@ -438,11 +438,24 @@ input[type="file"] {
 .tab-count {
   font-family: var(--tw-font-mono);
   font-size: 0.72rem;
+  /* Room for two digits is always kept, so the first card does not shift the tab row. */
+  box-sizing: border-box;
+  min-width: calc(2ch + 0.7rem + 2px);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
   padding: 0.05rem 0.35rem;
   border-radius: var(--tw-radius-md);
   background: var(--tw-surface);
   color: var(--tw-text-muted);
   border: 1px solid var(--tw-border);
+}
+
+.tab-count:empty {
+  visibility: hidden;
+}
+
+.tab-count:empty::before {
+  content: "0";
 }
 
 .header-actions {
@@ -1127,11 +1140,12 @@ input[type="file"] {
   .error-feedback { flex-wrap: wrap; }
 }
 
-/* Grouped workspace tabs: one tablist, three visual groups, edge cue when it scrolls. */
+/* Grouped workspace tabs: one tablist per group, named by its label; edge cue when it scrolls. */
 .nav-tabs-wrap { position: relative; }
 .nav-tabs { scrollbar-width: none; }
 .nav-tabs::-webkit-scrollbar { display: none; }
 .nav-group { display: flex; align-items: center; gap: 0.2rem; flex-shrink: 0; }
+.nav-group-tabs { display: flex; align-items: center; gap: 0.2rem; }
 .nav-group + .nav-group { margin-left: 0.4rem; padding-left: 0.55rem; border-left: 1px solid var(--tw-border); }
 .nav-group-label {
   font-family: var(--tw-font-mono);

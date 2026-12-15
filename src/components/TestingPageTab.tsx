@@ -11,7 +11,8 @@ const modeName=(m:string)=>m==="exact"?"Exact wording":m==="normalized"?"With na
 const outcomeWord=(c:string)=>c==="match"?"Caught":c==="abstain"?"Uncertain":c==="no-match"?"Missed":c;
 const encoder=new TextEncoder();
 const expectation=(id:string)=>expected.cases.find(c=>c.id===id)!;
-export function TestingPageTab(){
+/** `shown` is false while the tab is hidden: the live comparison waits until it is shown again. */
+export function TestingPageTab({shown=true}:{shown?:boolean}={}){
   const [id,setId]=useState("D1"),[sample,setSample]=useState(""),[copy,setCopy]=useState("");
   const [configs,setConfigs]=useState<{extraction:Uint8Array;comparison:Uint8Array}|null>(null);
   const [result,setResult]=useState<TestingResult|null>(null),[error,setError]=useState("");
@@ -22,9 +23,11 @@ export function TestingPageTab(){
   const [operationNote,setOperationNote]=useState("");
   const job=useRef<Worker|null>(null),epoch=useRef(0),alive=useRef(true);
   const recipeRequested=useRef(true);
+  // The inputs the shown live result was computed from, so returning to the tab does not recompute it.
+  const computedFor=useRef<{sample:string;copy:string;configs:object}|null>(null);
   const recipeLoad=useRef<{generation:number;controller:AbortController|null}>({generation:0,controller:null});
   const recipe=recipes.cases.find(c=>c.id===id)!;
-  function invalidate(){recipeRequested.current=false;recipeLoad.current.generation++;recipeLoad.current.controller?.abort();recipeLoad.current.controller=null;epoch.current++;job.current?.terminate();job.current=null;setResult(null);setError("");}
+  function invalidate(){computedFor.current=null;recipeRequested.current=false;recipeLoad.current.generation++;recipeLoad.current.controller?.abort();recipeLoad.current.controller=null;epoch.current++;job.current?.terminate();job.current=null;setResult(null);setError("");}
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;job.current?.terminate();job.current=null;};},[]);
   useEffect(()=>{
     if(!recipeRequested.current)return;
@@ -38,7 +41,9 @@ export function TestingPageTab(){
     return()=>{active=false;controller.abort();if(operation.generation===generation){operation.generation++;operation.controller=null;}};
   },[recipe,retry]);
   useEffect(()=>{
-    if(!configs||paused||loading)return;
+    if(!configs||paused||loading||!shown)return;
+    const done=computedFor.current;
+    if(done&&done.sample===sample&&done.copy===copy&&done.configs===configs)return;
     const ticket=++epoch.current;
     const a=encoder.encode(sample),b=encoder.encode(copy);
     let active=true,owned:Worker|null=null;
@@ -49,7 +54,7 @@ export function TestingPageTab(){
         worker.onmessage=({data}:MessageEvent<{result?:TestingResult;error?:string}>)=>{
           if(!active||epoch.current!==ticket||job.current!==worker)return;
           if(data.error){setError(data.error);setStatus("Live computation failed; no result available.");}
-          if(data.result){setResult(data.result);setStatus("Live browser result updated.");}
+          if(data.result){computedFor.current={sample,copy,configs};setResult(data.result);setStatus("Live browser result updated.");}
           worker.terminate();job.current=null;
         };
         worker.onerror=()=>{if(!active||epoch.current!==ticket||job.current!==worker)return;setError("Worker or engine assets failed. Retry live comparison.");setStatus("Live result unavailable.");worker.terminate();job.current=null;};
@@ -57,7 +62,7 @@ export function TestingPageTab(){
       }catch(err){setError(err instanceof Error?err.message:"Worker unavailable.");setStatus("Live result unavailable.");}
     },350);
     return()=>{active=false;clearTimeout(timer);owned?.terminate();if(job.current===owned)job.current=null;};
-  },[sample,copy,configs,paused,loading,retry]);
+  },[sample,copy,configs,paused,loading,retry,shown]);
   function choose(next:string){setFragment(null);setOperationNote("");invalidate();recipeRequested.current=true;setLoading(true);setStatus("Loading reviewed fixture bytes…");setPaused(true);setId(next);if(next===id)setRetry(x=>x+1);}
   function edit(side:"sample"|"copy",value:string){setFragment(null);setOperationNote("");invalidate();setStatus(configs?"Edits pending; comparison updates after a short pause…":"Configuration not loaded. Use Retry / reset recipe before computing.");setPaused(false);if(side==="sample")setSample(value);else setCopy(value);}
   async function file(side:"sample"|"copy",files:File[]){
@@ -69,6 +74,12 @@ export function TestingPageTab(){
       if(!alive.current||epoch.current!==ticket)return;setPaused(false);if(side==="sample")setSample(text);else setCopy(text);
     }catch(err){if(!alive.current||epoch.current!==ticket)return;setError(err instanceof Error?err.message:"Cannot read UTF-8 file.");setStatus("File refused; no current result.");}
   }
+  // Leaving the tab stops a named operation still running and leaves the editors unchanged; the live
+  // comparison stops through its own effect and runs again for the kept text when the tab is shown.
+  useEffect(()=>{
+    if(shown||!job.current)return;
+    invalidate();setPaused(false);setOperationNote("The named operation stopped when you left this tab; editor text is unchanged. Apply it again if you still want it.");
+  },[shown]);
   function cancel(){invalidate();setPaused(true);setLoading(false);setStatus(configs?"Cancelled. Existing editor bytes retained; edit or retry to compute a new result.":"Cancelled. Use Retry / reset recipe to load inputs and configuration.");}
   function operate(kind:NamedOperation){
     const captured=fragment;

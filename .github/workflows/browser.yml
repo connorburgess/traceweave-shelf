@@ -29,6 +29,11 @@ jobs:
         run: node tests/a11y-limits/browser.mjs
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - name: Work kept across tabs, manual tab activation, tab names
+        if: ${{ !cancelled() }}
+        run: node tests/tab-state/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - name: How matching works page
         if: ${{ !cancelled() }}
         run: node tests/testing-page/browser.mjs
