@@ -232,7 +232,9 @@ try {
   counts.keyboard++;
 
   // N5: the count badge appearing does not move any tab. N3: the Shelf tab's name then includes the count.
-  const positions = () => evaluate(`Array.from(document.querySelectorAll('[role="tab"]')).map(t => Math.round(t.getBoundingClientRect().left))`);
+  // Measured from the tab bar's left edge: on platforms with classic scrollbars the whole page
+  // narrows when the cards make it scroll, which is not what N5 is about.
+  const positions = () => evaluate(`(() => { const bar = document.querySelector('.nav-tabs').getBoundingClientRect().left; return Array.from(document.querySelectorAll('[role="tab"]')).map(t => Math.round(t.getBoundingClientRect().left - bar)); })()`);
   const before = await positions();
   await shot('badge-before');
   await evaluate(`Array.from(document.querySelectorAll('.landing button')).find(b => b.textContent.includes('explore sample cards')).click()`);
