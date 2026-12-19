@@ -390,6 +390,7 @@ export function ShelfApp() {
             preloadedCard={preloadedVerifyCard}
             lease={coreLease}
             shown={activeTab === "verify"}
+            onOpenKeys={() => setDrawerOpen(true)}
           />
         );
       case "fingerprint":

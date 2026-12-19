@@ -1150,9 +1150,22 @@ input[type="file"] {
 .verification-details { border-top: 1px solid var(--tw-border); padding-top: 0.85rem; min-width: 0; }
 .verification-details summary { cursor: pointer; font-weight: 500; }
 .verification-details[open] summary { margin-bottom: 1rem; }
+.record-claims-panel { padding: 0.85rem 0.95rem; border: 1px solid var(--tw-border); border-radius: var(--tw-radius-md); background: var(--tw-surface-muted, var(--tw-bg-muted, transparent)); min-width: 0; }
+.record-claims-heading { margin: 0 0 0.55rem; font-size: 0.92rem; font-weight: 600; }
+.record-claims { margin: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+.record-claim-row { display: grid; grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr); gap: 0.75rem; font-size: 0.85rem; }
+.record-claim-row dt { color: var(--tw-text-muted); font-weight: 500; }
+.record-claim-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.key-fingerprint { font-size: 0.78rem; line-height: 1.5; word-break: break-word; overflow-wrap: anywhere; }
+.key-fingerprint-prefix { font-weight: 700; color: var(--tw-text); text-decoration: underline; text-underline-offset: 2px; }
+.trust-next-step { margin-top: 0.45rem; display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; }
+.trust-fingerprint-line { min-width: 0; }
+.trust-guidance { display: flex; flex-direction: column; align-items: flex-start; gap: 0.45rem; }
+.trust-guidance p { margin: 0; font-size: 0.82rem; color: var(--tw-text-muted); }
 @media (max-width: 600px) {
   .registration-form-grid { grid-template-columns: minmax(0, 1fr) !important; }
   .verification-row { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+  .record-claim-row { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
   .error-feedback { flex-wrap: wrap; }
 }
 
