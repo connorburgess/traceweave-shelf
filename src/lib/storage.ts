@@ -13,6 +13,7 @@ import type {
   VerifierPolicy,
 } from "./types";
 import { runOfflineVerify } from "./wasm";
+import type { RestoredBackupMarker } from "./card-display";
 
 const STORAGE_KEYS = {
   cards: "tw_shelf_cards_v1",
@@ -20,6 +21,7 @@ const STORAGE_KEYS = {
   trustedKeys: "tw_shelf_trusted_keys_v1",
   lookbackDays: "tw_shelf_lookback_days_v1",
   lastBackupAt: "tw_shelf_last_backup_v1",
+  restoredBackup: "tw_shelf_restored_backup_v1",
 } as const;
 
 export function loadStoredCards(): ShelfCard[] {
@@ -110,6 +112,33 @@ export function loadLastBackupAt(): string | null {
 
 export function saveLastBackupAt(iso: string): void {
   writeStorageItem(STORAGE_KEYS.lastBackupAt, iso);
+}
+
+/** The last restore from a backup file in this browser, or null. Unreadable values are ignored. */
+export function loadRestoredBackup(): RestoredBackupMarker | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.restoredBackup);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return null;
+    const { restoredAt, backupExportedAt, cardIds } = parsed;
+    if (
+      typeof restoredAt !== "string" ||
+      typeof backupExportedAt !== "string" ||
+      !Array.isArray(cardIds) ||
+      !cardIds.every((id) => typeof id === "string")
+    ) {
+      return null;
+    }
+    return { restoredAt, backupExportedAt, cardIds };
+  } catch {
+    return null;
+  }
+}
+
+export function saveRestoredBackup(marker: RestoredBackupMarker): void {
+  writeStorageItem(STORAGE_KEYS.restoredBackup, JSON.stringify(marker));
 }
 
 export function buildVerifierPolicy(

@@ -288,9 +288,12 @@ try {
   await wait(`document.querySelectorAll('.cards-grid article').length === 4`);
   assert(await evaluate(`document.querySelector('.sample-note').textContent.includes('Sample cards are fictional works.')`));
   assert(await evaluate(`!!document.querySelector('.key-notice')`), 'key notice after a key is created');
-  const opener = `document.querySelectorAll('.cards-grid article')[3].querySelector('button[aria-expanded]')`;
-  assert.equal(await evaluate(`${opener}.textContent.trim()`), 'Details');
+  // Details sits in the card's More menu; the menu button is what focus returns to.
+  const opener = `document.querySelectorAll('.cards-grid article')[3].querySelector('button[aria-haspopup="menu"]')`;
+  assert.equal(await evaluate(`${opener}.getAttribute('aria-expanded')`), 'false');
   await click(opener);
+  await wait(`document.activeElement?.getAttribute('role') === 'menuitem'`);
+  await click(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(b => b.textContent.trim() === 'Details')`);
   await wait(`document.activeElement?.id === 'record-inspection-title'`);
   await wait(`(() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; })()`);
   const panel = await evaluate(`document.querySelector('.record-panel').innerText.replace(/\\s+/g, ' ')`);
@@ -301,7 +304,7 @@ try {
   await shot('desktop-record-panel');
   await key('Escape');
   await wait(`!document.querySelector('.record-panel')`);
-  assert(await evaluate(`document.activeElement === ${opener}`), 'focus back on the Details button');
+  assert(await evaluate(`document.activeElement === ${opener}`), 'focus back on the More button that opened Details');
   counts.record++;
 
   // 6. The key notice stays dismissed across reloads.

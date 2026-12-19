@@ -2,9 +2,16 @@
 
 import React, { useMemo, useState } from "react";
 import { buildReferenceMatrix, concreteFormworkFromRef } from "@/lib/crypto";
+import {
+  formatClaimedDate,
+  formatLocalDate,
+  downloadRecordFile,
+  recordDownloadName,
+} from "@/lib/card-display";
 import { buildStaticHtmlEmbed, cardAiUseLine, cardFixedRecordLine } from "@/lib/embed";
-import { mediaCategoryLabel, specimenImageForCategory } from "@/lib/storage";
+import { loadStoredKeys, mediaCategoryLabel, specimenImageForCategory } from "@/lib/storage";
 import type { ShelfCard } from "@/lib/types";
+import { CardActionsMenu, type CardMenuItem } from "./CardActionsMenu";
 import { ArrowUpRightIcon, CopyIcon, DownloadIcon } from "./Icons";
 
 interface ConcreteCardProps {
@@ -13,6 +20,11 @@ interface ConcreteCardProps {
   /** Register's preview before signing: no key has signed anything yet. */
   unsigned?: boolean;
   isInspected?: boolean;
+  /**
+   * Whether a key held in this browser signed the card. Without it, the card checks this
+   * browser's stored keys itself.
+   */
+  signedWithOwnKey?: boolean;
   onInspect?: (card: ShelfCard) => void;
   onVerify?: (card: ShelfCard) => void;
   onDelete?: (card: ShelfCard) => void;
@@ -23,6 +35,7 @@ export function ConcreteCard({
   showActions = true,
   unsigned = false,
   isInspected = false,
+  signedWithOwnKey,
   onInspect,
   onVerify,
   onDelete,
@@ -36,6 +49,15 @@ export function ConcreteCard({
   const shortDigest = `${card.artifactSha256.slice(0, 8)}…${card.artifactSha256.slice(-4)}`;
   const specimenSrc = specimenImageForCategory(card.mediaCategory);
   const kindLabel = mediaCategoryLabel(card.mediaCategory);
+  const registeredDate = formatLocalDate(card.registeredAt);
+  const claimedDate = formatClaimedDate(card.claimedCreatedAt);
+  const downloadName = recordDownloadName(card);
+  const signedHere = useMemo(
+    () =>
+      !unsigned &&
+      (signedWithOwnKey ?? loadStoredKeys().some((k) => k.keyid === card.keyid)),
+    [unsigned, signedWithOwnKey, card.keyid],
+  );
 
   const handleCopy = async (kind: "ref" | "html") => {
     try {
@@ -48,17 +70,8 @@ export function ConcreteCard({
     }
   };
 
-  const handleDownloadBundle = () => {
-    const blob = new Blob([JSON.stringify(card.bundle, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${card.twRef}.bundle.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  // Same bytes as always; only the file name carries the file's name and a short reference.
+  const handleDownloadBundle = () => downloadRecordFile(card);
 
   // One plain claim line. The card is not a verification; the full record text
   // stays in the record itself (Verify, or the Shelf's record details).
@@ -68,12 +81,32 @@ export function ConcreteCard({
       : card.timeStatus === "single-source" && card.notAfterUtc
         ? `claimed no later than ${card.notAfterUtc} (one time source)`
         : "time not proved";
-  const claimText = unsigned
-    ? "Not signed yet · your key signs it when you register"
-    : `Signed by key ${card.keyid} · ${timeText} · not checked here`;
+  // The positive fact leads; the limits follow on their own line, word for word.
+  const signerText = signedHere ? "Signed with your key" : `Signed by key ${card.keyid}`;
+  const signedLine = registeredDate ? `${signerText} · registered ${registeredDate}` : signerText;
+  const limitsLine = `${timeText} · not checked here`;
+
+  const menuItems: CardMenuItem[] = [
+    {
+      id: "badge",
+      label: copiedState === "html" ? "Copied web badge" : "Copy web badge (HTML)",
+      onSelect: () => void handleCopy("html"),
+      keepOpen: true,
+    },
+  ];
+  if (onInspect) {
+    menuItems.push({ id: "details", label: isInspected ? "Hide details" : "Details", onSelect: () => onInspect(card) });
+  }
+  if (onDelete) {
+    menuItems.push({ id: "remove", label: "Remove from Shelf", onSelect: () => onDelete(card), danger: true });
+  }
 
   return (
-    <article className="concrete-card" aria-label={`Registration card for ${card.title}`}>
+    <article
+      className={`concrete-card${isInspected ? " concrete-card-inspected" : ""}`}
+      aria-label={`Registration card for ${card.title}`}
+      data-card-id={card.id}
+    >
       {/* Upper Cast-Concrete Slab: The Work */}
       <div className="concrete-slab-upper">
         <div
@@ -124,6 +157,11 @@ export function ConcreteCard({
             <div className="concrete-subject">
               {card.subjectName} · SHA-256 {shortDigest}
             </div>
+            {claimedDate && (
+              <div className="concrete-claim-line" title="Your own claim when you registered. Nothing checks it.">
+                You said: made {claimedDate}
+              </div>
+            )}
             {aiLine && <div className="concrete-ai-line">{aiLine}</div>}
           </div>
         </div>
@@ -136,7 +174,18 @@ export function ConcreteCard({
       <div className="concrete-slab-lower">
         <div className="concrete-lower-grid">
           <div>
-            <div className="concrete-fixed-line" title={unsigned ? undefined : fixedLine}>{claimText}</div>
+            {unsigned ? (
+              <div className="concrete-fixed-line">Not signed yet · your key signs it when you register</div>
+            ) : (
+              <>
+                <div className="concrete-fixed-line" title={signedHere ? `Key ${card.keyid}` : undefined}>
+                  {signedLine}
+                </div>
+                <div className="concrete-limits-line" title={fixedLine}>
+                  {limitsLine}
+                </div>
+              </>
+            )}
             <div
               className="concrete-ref"
               title="Reference: a short name for this record. Share it so others can find and check the record."
@@ -163,30 +212,21 @@ export function ConcreteCard({
           <div className="concrete-actions">
             <button
               type="button"
+              className="btn btn-sm btn-primary"
+              title={`The record file (${downloadName}). Anyone can check it with Verify, without your original file.`}
+              onClick={handleDownloadBundle}
+            >
+              <DownloadIcon />
+              {card.isSample ? "Download sample record" : "Download record"}
+            </button>
+            <button
+              type="button"
               className="btn btn-sm"
               title={`Copy ${card.twRef}, a short reference to this record`}
               onClick={() => handleCopy("ref")}
             >
               <CopyIcon />
               {copiedState === "ref" ? "Copied reference" : "Copy reference"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              title="The record file. Anyone can check it with Verify, without your original file."
-              onClick={handleDownloadBundle}
-            >
-              <DownloadIcon />
-              {card.isSample ? "Download sample record" : "Download record (.bundle.json)"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              title="A small HTML badge for a web page. It works without JavaScript."
-              onClick={() => handleCopy("html")}
-            >
-              <CopyIcon />
-              {copiedState === "html" ? "Copied web badge" : "Copy web badge (HTML)"}
             </button>
             {onVerify && (
               <button
@@ -198,35 +238,10 @@ export function ConcreteCard({
                 <ArrowUpRightIcon size={13} />
               </button>
             )}
-            {onInspect && (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                aria-expanded={isInspected}
-                onClick={() => onInspect(card)}
-              >
-                Details
-              </button>
-            )}
-            {onDelete && (
-              <div
-                style={{
-                  marginLeft: "auto",
-                  paddingLeft: "0.5rem",
-                  borderLeft: "1px solid var(--tw-slab-joint)",
-                }}
-              >
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  aria-label={`Remove ${card.title} from this Shelf`}
-                  onClick={() => onDelete(card)}
-                  style={{ color: "var(--tw-mismatch)" }}
-                >
-                  Remove
-                </button>
-              </div>
-            )}
+            <CardActionsMenu label={`More actions for ${card.title}`} items={menuItems} />
+            <span className="sr-only" role="status">
+              {copiedState === "html" ? "Web badge HTML copied" : copiedState === "ref" ? "Reference copied" : ""}
+            </span>
           </div>
         )}
       </div>
