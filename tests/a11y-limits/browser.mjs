@@ -321,7 +321,7 @@ try {
 
   // Verify tab input limits (0-byte bundle, >4 MiB bundle pre-read, 0-byte artifact, >16 MiB artifact pre-read)
   await evaluate(`document.querySelector('#tab-verify').click()`);
-  await wait(`!!document.querySelector('textarea[aria-label="Registration bundle JSON"]')`);
+  await wait(`!!document.querySelector('textarea[aria-label="Record JSON (.bundle.json)"]')`);
   const readsBeforeVerify = await evaluate('window.__fileReads');
   await chooseFile('[role="tabpanel"]:not([hidden]) input[type="file"]', emptyFile, 0);
   await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('empty (0 bytes)')`);
@@ -334,8 +334,8 @@ try {
   assert.equal(await evaluate('window.__fileReads'), readsBeforeVerify);
 
   // Malformed bundle JSON in Verify does not crash
-  await setInputValue('textarea[aria-label="Registration bundle JSON"]', '{broken json');
-  await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Verify registration bundle')).click()`);
+  await setInputValue('textarea[aria-label="Record JSON (.bundle.json)"]', '{broken json');
+  await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Verify record')).click()`);
   await wait(`!!document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"] details summary')`);
 
   // Verify <summary> focus ring is present
