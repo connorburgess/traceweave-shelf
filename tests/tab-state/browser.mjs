@@ -250,7 +250,7 @@ try {
   const refText = 'The lighthouse keeper counted seven gulls on the north rail each morning,\nthen wrote the number in a small green ledger before breakfast.\n';
   const candText = 'Each morning the keeper counted seven gulls on the north rail,\nthen wrote the number in a small green ledger before breakfast.\n';
   await openTab('compare');
-  await evaluate(`${button('text-plain')}.click()`);
+  await evaluate(`${button('Plain text')}.click()`);
   await setText('#cmp-ref', refText);
   await setText('#cmp-cand', candText);
   await evaluate(`${button('Run offline comparison')}.click()`);

@@ -89,7 +89,7 @@ try{
 
  // 2. Components with mocked React, Worker and timers.
  const hookSource=compile('lib/use-core-job.ts');
- function mount(name,props){
+ function mount(name,props,globals={}){
   const state={slots:[],cursor:0,effects:[],dead:false,workers:[],tree:null};
   const React={
    useState(initial){const i=state.cursor++;state.slots[i]??={value:typeof initial==='function'?initial():initial};return [state.slots[i].value,v=>{assert(!state.dead,'state after unmount');state.slots[i].value=typeof v==='function'?v(state.slots[i].value):v;}];},
@@ -103,7 +103,7 @@ try{
   const modules={'react':{...React,default:React},'react/jsx-runtime':{jsx:(tag,p)=>({tag,props:p}),jsxs:(tag,p)=>({tag,props:p})},'@/lib/use-core-job':hook.exports,
    '@/lib/wasm':wasm,'@/lib/input-limits':lib('input-limits'),'@/lib/verification-summary':lib('verification-summary'),'./Icons.cjs':{ArrowUpRightIcon:()=>null},'./LimitsBlock.cjs':{LimitsBlock:()=>null},
    '@/lib/testing-page':lib('testing-page'),'./MatchingNote.cjs':{MatchingNote:()=>null,DraftBadge:()=>null}};
-  const context={exports:{},require:p=>{assert(Object.hasOwn(modules,p),'unexpected import '+p);return modules[p];},Worker:FakeWorker,URL,TextEncoder,Promise,...clock};
+  const context={exports:{},require:p=>{assert(Object.hasOwn(modules,p),'unexpected import '+p);return modules[p];},Worker:FakeWorker,URL,TextEncoder,TextDecoder,Promise,...clock,...globals};
   vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock/src/components/'+name+'.tsx')),context);
   const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
   const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):n??'';
@@ -123,12 +123,15 @@ try{
  const report=sha=>({body:{status:'compared',pairs:[]},bodySha256:sha,referenceCatalogueSha256:'r',candidateCatalogueSha256:'c',extractionConfigSha256:'e'});
  {
   const lease=new CoreJobLease(),tab=mount('CompareTab',{lease});const {state}=tab;
+  // Opens on Plain text with both boxes empty; the sample loads only on request.
+  assert.equal(tab.primary().props.disabled,true);
+  tab.button('Try a sample').props.onClick();tab.render();
   assert.equal(tab.button('Cancel comparison').props.disabled,true);
   const staleStart=tab.primary().props.onClick;
   staleStart();tab.render();
   assert(lease.busy);assert.equal(state.workers.length,1);assert.match(state.workers[0].url,/text-compare\.worker\.ts$/);
-  const go=wasm.COMPARE_PROFILES['go-tokens'];
-  assert.deepEqual({...state.workers[0].sent[0],coreOperationId:0,coreObserve:false},{profileId:'go-tokens',referenceName:go.sampleRefName,referenceText:go.sampleRef,candidateName:go.sampleCandName,candidateText:go.sampleCand,coreOperationId:0,coreObserve:false});
+  const plain=wasm.COMPARE_PROFILES['text-plain'];
+  assert.deepEqual({...state.workers[0].sent[0],coreOperationId:0,coreObserve:false},{profileId:'text-plain',referenceName:plain.sampleRefName,referenceText:plain.sampleRef,candidateName:plain.sampleCandName,candidateText:plain.sampleCand,coreOperationId:0,coreObserve:false});
   assert.equal(tab.primary().props.disabled,true);assert.equal(tab.button('Cancel comparison').props.disabled,false);counts.compareTab++;
   // Second Start: the disabled button's handler and a stale handler both start nothing.
   tab.primary().props.onClick();staleStart();tab.render();
@@ -144,7 +147,7 @@ try{
   assert(!tab.page().includes('cancelled-sha'));assert(!tab.page().includes('late error'));counts.compareTab++;
   // Changing profile during a job cancels it.
   tab.primary().props.onClick();tab.render();const third=state.workers[2];
-  tab.button('py-tokens').props.onClick();tab.render();assert(!lease.busy);assert.equal(third.terminated,1);
+  tab.button('Python').props.onClick();tab.render();assert(!lease.busy);assert.equal(third.terminated,1);
   third.onmessage({data:{result:report('old-profile-sha')}});tab.render();assert(!tab.page().includes('old-profile-sha'));counts.compareTab++;
   // Engine error reaches the page unchanged.
   tab.primary().props.onClick();tab.render();state.workers[3].onmessage({data:{error:'engine said no'}});tab.render();
@@ -154,9 +157,88 @@ try{
   tab.primary().props.onClick();tab.render();assert.equal(state.workers.length,4);assert(!lease.busy);assert(tab.page().includes('Reference input exceeds the 1,048,576-byte limit'));counts.compareTab++;
  }
  {
+  // C1: picking a language never changes either text box or name; only "Try a sample"
+  // loads a sample, and it asks before replacing the person's own text.
+  const lease=new CoreJobLease(),tab=mount('CompareTab',{lease});const {state}=tab;
+  const area=id=>tab.find(n=>n.tag==='textarea'&&n.props.id===id);
+  const name=id=>tab.find(n=>n.tag==='input'&&n.props.id===id);
+  const type=(id,value)=>{tab.find(n=>n.props?.id===id).props.onChange({target:{value}});tab.render();};
+  const deq=(a,b,m)=>assert.equal(JSON.stringify(a),JSON.stringify(b),m);
+  const pressed=()=>tab.find(n=>n.tag==='button'&&n.props['aria-pressed']===true);
+  assert.equal(tab.text(pressed()),'Plain text');
+  for(const label of ['Plain text','Go','Rust','TypeScript','Python'])assert(tab.button(label),'language button '+label);
+  assert(!/-tokens|text-plain/.test(tab.page()),'no profile ids outside the technical report');
+  assert.equal(area('cmp-ref').props.value,'');assert.equal(area('cmp-cand').props.value,'');
+  const mine='Our own paragraph about a made-up orchard, pasted by hand.',theirs='A second made-up paragraph to compare with it.';
+  type('cmp-ref',mine);type('cmp-cand',theirs);type('cmp-ref-name','orchard.txt');
+  for(const label of ['Go','Rust','TypeScript','Python','Plain text']){
+   tab.button(label).props.onClick();tab.render();
+   assert.equal(tab.text(pressed()),label);
+   assert.equal(area('cmp-ref').props.value,mine,label+': reference text kept');
+   assert.equal(area('cmp-cand').props.value,theirs,label+': candidate text kept');
+   assert.equal(name('cmp-ref-name').props.value,'orchard.txt',label+': name kept');
+  }
+  // Try a sample with own text asks first; "Keep my text" changes nothing.
+  tab.button('Try a sample').props.onClick();tab.render();
+  assert(tab.page().includes('This replaces the text in both boxes with the Plain text sample.'));
+  assert.equal(area('cmp-ref').props.value,mine);
+  tab.button('Keep my text').props.onClick();tab.render();
+  assert(!tab.button('Replace with sample'));assert.equal(area('cmp-ref').props.value,mine);
+  // Confirming loads the chosen language's sample pair and names.
+  tab.button('Python').props.onClick();tab.render();
+  tab.button('Try a sample').props.onClick();tab.render();tab.button('Replace with sample').props.onClick();tab.render();
+  const py=wasm.COMPARE_PROFILES['py-tokens'];
+  assert.equal(area('cmp-ref').props.value,py.sampleRef);assert.equal(area('cmp-cand').props.value,py.sampleCand);
+  assert.equal(name('cmp-ref-name').props.value,py.sampleRefName);assert.equal(name('cmp-cand-name').props.value,py.sampleCandName);
+  // A loaded sample is not the person's text: another sample replaces it without asking.
+  tab.button('Go').props.onClick();tab.render();assert.equal(area('cmp-ref').props.value,py.sampleRef);
+  tab.button('Try a sample').props.onClick();tab.render();assert(!tab.button('Replace with sample'));
+  assert.equal(area('cmp-ref').props.value,wasm.COMPARE_PROFILES['go-tokens'].sampleRef);
+  // C6: names are optional, labelled, default to reference/candidate; validation unchanged.
+  for(const [id,fallback]of [['cmp-ref-name','reference'],['cmp-cand-name','candidate']]){
+   assert.equal(name(id).props.placeholder,fallback);
+   assert.match(name(id).props['aria-label'],/^(Reference|Candidate) name \(optional, shown in the report\)$/);
+  }
+  assert(tab.page().includes('(optional, shown in the report)'));
+  type('cmp-ref-name','');type('cmp-cand-name','');
+  tab.primary().props.onClick();tab.render();
+  assert.equal(state.workers.length,1);
+  deq([state.workers[0].sent[0].referenceName,state.workers[0].sent[0].candidateName],['reference','candidate']);
+  state.workers[0].onmessage({data:{result:report('names-sha')}});tab.render();
+  type('cmp-ref-name','Bad Name.go');tab.primary().props.onClick();tab.render();
+  assert.equal(state.workers.length,1);assert(tab.page().includes('Reference name must be 1–64 lowercase ASCII letters'));
+  counts.compareTab++;
+ }
+ {
+  // C5: "Download report" offers the engine's body only once it hashes to bodySha256.
+  const subtle=globalThis.crypto.subtle;
+  const engine=await loadTraceweave(engineModule);
+  const lease=new CoreJobLease(),tab=mount('CompareTab',{lease},{crypto:{subtle}});const {state}=tab;
+  tab.button('Try a sample').props.onClick();tab.render();
+  const plain=wasm.COMPARE_PROFILES['text-plain'];
+  const real=wasm.compareTexts(engine,{profileId:'text-plain',referenceName:plain.sampleRefName,referenceText:plain.sampleRef,candidateName:plain.sampleCandName,candidateText:plain.sampleCand});
+  tab.primary().props.onClick();tab.render();
+  state.workers[0].onmessage({data:{result:real}});tab.render();
+  assert.equal(tab.button('Download report').props.disabled,true,'disabled until the digest is checked');
+  await flush();await flush();tab.render();
+  assert.equal(tab.button('Download report').props.disabled,false);
+  assert(tab.page().includes('comparison.body.json'));
+  // A body that does not hash to its bodySha256 is not offered.
+  tab.primary().props.onClick();tab.render();
+  state.workers[1].onmessage({data:{result:{...real,bodySha256:'0'.repeat(64)}}});tab.render();
+  await flush();await flush();tab.render();
+  assert.equal(tab.button('Download report').props.disabled,true);
+  assert(tab.page().includes('could not confirm the report body'));
+  // Unmount while the digest is pending sets no state.
+  tab.primary().props.onClick();tab.render();state.workers[2].onmessage({data:{result:real}});tab.unmount();
+  await flush();await flush();
+  counts.compareTab++;
+ }
+ {
   // Tab change: ShelfApp calls lease.stopRunning() and keeps the tab mounted but hidden.
   // The running job ends, the tab says why, and Start works again when the user comes back.
   const lease=new CoreJobLease(),tab=mount('CompareTab',{lease});
+  tab.button('Try a sample').props.onClick();tab.render();
   tab.primary().props.onClick();tab.render();const w=tab.state.workers[0],late=w.onmessage;
   lease.stopRunning();tab.render();assert(!lease.busy);assert.equal(w.terminated,1);
   assert(tab.page().includes('Stopped because you left this tab'));assert.equal(tab.primary().props.disabled,false);
@@ -169,6 +251,7 @@ try{
  {
   // Unmount alone cancels, and late callbacks set no state.
   const lease=new CoreJobLease(),tab=mount('CompareTab',{lease});
+  tab.button('Try a sample').props.onClick();tab.render();
   tab.primary().props.onClick();tab.render();const w=tab.state.workers[0];
   tab.unmount();assert(!lease.busy);assert.equal(w.terminated,1);w.onmessage({data:{result:report('x')}});w.onerror({});counts.compareTab++;
  }
@@ -176,7 +259,7 @@ try{
   // Another tab's job holds the lease: Compare refuses to start.
   const lease=new CoreJobLease(),other={onmessage:null,onerror:null,terminate(){},postMessage(){}};
   lease.start(()=>other,{},{phase(){},result(){},error(){}});
-  const tab=mount('CompareTab',{lease});tab.primary().props.onClick();tab.render();
+  const tab=mount('CompareTab',{lease});tab.button('Try a sample').props.onClick();tab.render();tab.primary().props.onClick();tab.render();
   assert.equal(tab.state.workers.length,0);assert(tab.page().includes('Another core job is active'));counts.compareTab++;
  }
 

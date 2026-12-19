@@ -346,10 +346,16 @@ try {
   // Compare tab input limits (invalid filename & >1 MiB input)
   await evaluate(`document.querySelector('#tab-compare').click()`);
   await wait(`!!document.querySelector('#cmp-ref')`);
-  await setInputValue('input[aria-label="Reference filename"]', 'Invalid Name!.go');
+  const clickButton = (label) => evaluate(`Array.from(document.querySelectorAll('[role="tabpanel"]:not([hidden]) button')).find(b => b.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  // Opens on Plain text with empty boxes; the sample loads only through "Try a sample".
+  assert.equal(await evaluate(`document.querySelector('[role="tabpanel"]:not([hidden]) .filter-btn[aria-pressed="true"]').textContent.trim()`), 'Plain text');
+  assert.equal(await evaluate(`document.querySelector('#cmp-ref').value`), '');
+  await clickButton('Try a sample');
+  await wait(`document.querySelector('#cmp-ref').value.length > 0`);
+  await setInputValue('#cmp-ref-name', 'Invalid Name!.txt');
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Run offline comparison')).click()`);
-  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('Reference filename must be')`);
-  await setInputValue('input[aria-label="Reference filename"]', 'ledger_hash.go');
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('Reference name must be')`);
+  await setInputValue('#cmp-ref-name', 'notes.txt');
   await evaluate(`(() => {
     const el = document.querySelector('#cmp-ref');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'a'.repeat(1048577));
@@ -358,11 +364,57 @@ try {
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Run offline comparison')).click()`);
   await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('exceeds the 1,048,576-byte limit')`);
 
-  // Reset Compare to default profile and run a real comparison so the results table renders
-  await evaluate(`Array.from(document.querySelectorAll('.filter-btn')).find(b => b.textContent.trim() === 'go-tokens').click()`);
-  await delay(100);
+  // Picking a language keeps pasted text (made-up prose from the UX audit's sample).
+  const auditRef = 'The lighthouse keeper counted gulls every morning before the fog rolled in over the grey harbour wall. He wrote each number in a green ledger, and on Sundays he added the columns twice to be sure. Nobody asked him to do it, but the habit kept the long winters orderly and gave the days a shape.';
+  const auditCand = 'Every morning the keeper of the lighthouse counted gulls before the fog rolled in over the grey harbour wall. He wrote each number in a green ledger, and on Sundays he added the columns twice to be sure. The tide charts on the wall had faded to the colour of weak tea.';
+  await setInputValue('#cmp-ref', auditRef);
+  await setInputValue('#cmp-cand', auditCand);
+  for (const label of ['Go', 'Python', 'Plain text']) {
+    await clickButton(label);
+    await delay(50);
+    assert.equal(await evaluate(`document.querySelector('#cmp-ref').value`), auditRef, `${label}: reference text kept`);
+    assert.equal(await evaluate(`document.querySelector('#cmp-cand').value`), auditCand, `${label}: candidate text kept`);
+  }
+  // Highlight count equals visible passages on every channel and both sides.
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Run offline comparison')).click()`);
-  await wait(`document.body.innerText.includes('bodySha256') && !!document.querySelector('table.ledger-table')`);
+  await wait(`!!document.querySelector('pre[data-side="reference"]') && !document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')`);
+  const channelSentences = await evaluate(`Array.from(document.querySelectorAll('[role="tabpanel"]:not([hidden]) [role="status"] li')).map(li => li.textContent)`);
+  assert.deepEqual(channelSentences, [
+    'Exact wording: 1 passage strong enough to report.',
+    'Ignoring capitals: 1 passage strong enough to report.',
+    'Lookalike letters merged: 0 passages strong enough to report, 1 more too short to count.',
+  ]);
+  for (const [value, strong, short] of [['exact', 1, 0], ['folded', 1, 0], ['skeleton', 0, 1]]) {
+    await evaluate(`(() => { const el = document.querySelector('#cmp-highlight-mode'); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await delay(50);
+    for (const side of ['reference', 'candidate']) {
+      const shown = await evaluate(`(() => {
+        const pre = document.querySelector('pre[data-side="${side}"]');
+        const kinds = Array.from(pre.querySelectorAll('mark[data-passage]')).map(m => m.dataset.passage);
+        // Visible separate runs: no two passage marks may touch.
+        const touching = Array.from(pre.querySelectorAll('mark[data-passage]')).some(m => m.nextSibling && m.nextSibling.nodeName === 'MARK');
+        return { strong: kinds.filter(k => k === 'reportable').length, short: kinds.filter(k => k === 'short').length, touching, text: pre.textContent };
+      })()`);
+      assert.deepEqual([shown.strong, shown.short, shown.touching], [strong, short, false], `${value} ${side}: marks shown`);
+      assert.equal(shown.text, side === 'reference' ? auditRef : auditCand);
+    }
+  }
+  // The technical report still lists both engine regions for Exact wording, and the profile id.
+  await evaluate(`document.querySelector('[role="tabpanel"]:not([hidden]) details.verification-details').open = true`);
+  const tech = await evaluate(`document.querySelector('[role="tabpanel"]:not([hidden]) details.verification-details').innerText`);
+  assert(tech.includes('profile: text-plain'), 'profile id in the technical report');
+  assert(tech.includes('ref [80..141]') && tech.includes('ref [135..187]'), 'engine regions unchanged in the technical report');
+  // Download report saves the engine's body, the same file name as Catalogue comparison.
+  await wait(`!Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Download report').disabled`);
+
+  // Back to a sample and run a real comparison so the results table renders
+  await clickButton('Go');
+  await clickButton('Try a sample');
+  await wait(`!!Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Replace with sample')`);
+  await clickButton('Replace with sample');
+  await wait(`document.querySelector('#cmp-ref').value.startsWith('package ')`);
+  await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Run offline comparison')).click()`);
+  await wait(`document.body.innerText.includes('bodySha256') && !!document.querySelector('[role="tabpanel"]:not([hidden]) table.ledger-table')`);
 
   // === 4. Responsive layout & horizontal overflow verification across ALL 8 tabs + drawer ===
   const tabIds = [
@@ -422,8 +474,11 @@ try {
       await evaluate(`document.querySelector('#tab-${id}').click()`);
       await delay(200);
       if (id === 'compare') {
+        // Unmounted tabs start empty; a kept-mounted tab still holds the Go sample, so no confirmation is asked.
+        await clickButton('Try a sample');
+        await wait(`document.querySelector('#cmp-ref').value.length > 0`);
         await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Run offline comparison')).click()`);
-        await wait(`document.body.innerText.includes('bodySha256') && !!document.querySelector('table.ledger-table')`);
+        await wait(`document.body.innerText.includes('bodySha256') && !!document.querySelector('[role="tabpanel"]:not([hidden]) table.ledger-table')`);
       }
       if (id === 'testing') {
         await wait(`document.body.innerText.includes('native body digest reproduced')`);
