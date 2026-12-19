@@ -38,6 +38,8 @@ jobs:
       - if: ${{ !cancelled() }}
         run: node tests/register-verify/claimed-date.mjs
       - if: ${{ !cancelled() }}
+        run: node tests/register-verify/register-lifecycle.mjs
+      - if: ${{ !cancelled() }}
         run: node tests/register-verify/verify-refusal.mjs
       - if: ${{ !cancelled() }}
         run: npm run test:testing-page

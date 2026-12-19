@@ -42,7 +42,7 @@ export function ConcreteCard({
 }: ConcreteCardProps) {
   const [copiedState, setCopiedState] = useState<"ref" | "html" | null>(null);
 
-  const matrix = useMemo(() => buildReferenceMatrix(card.twRef), [card.twRef]);
+  const matrix = useMemo(() => (unsigned ? null : buildReferenceMatrix(card.twRef)), [unsigned, card.twRef]);
   const formwork = useMemo(() => concreteFormworkFromRef(card.twRef), [card.twRef]);
   const fixedLine = cardFixedRecordLine(card);
   const aiLine = cardAiUseLine(card);
@@ -172,7 +172,7 @@ export function ConcreteCard({
 
       {/* Lower Cast-Concrete Slab: The Record */}
       <div className="concrete-slab-lower">
-        <div className="concrete-lower-grid">
+        <div className={`concrete-lower-grid${unsigned ? " concrete-lower-grid-unsigned" : ""}`}>
           <div>
             {unsigned ? (
               <div className="concrete-fixed-line">Not signed yet · your key signs it when you register</div>
@@ -188,24 +188,30 @@ export function ConcreteCard({
             )}
             <div
               className="concrete-ref"
-              title="Reference: a short name for this record. Share it so others can find and check the record."
+              title={
+                unsigned
+                  ? "A short reference is assigned once you sign the record."
+                  : "Reference: a short name for this record. Share it so others can find and check the record."
+              }
             >
-              {card.twRef}
+              {unsigned ? "Reference assigned when you sign" : card.twRef}
             </div>
           </div>
 
-          <div className="qr-box" role="img" aria-label={`Reference code matrix for ${card.twRef}`}>
-            <svg viewBox="0 0 21 21" width="100%" height="100%" shapeRendering="crispEdges" aria-hidden="true">
-              <rect width="21" height="21" fill="#FFFFFF" />
-              {matrix.map((row, r) =>
-                row.map((cell, c) =>
-                  cell ? (
-                    <rect key={`${r}-${c}`} x={c} y={r} width="1" height="1" fill="#111317" />
-                  ) : null,
-                ),
-              )}
-            </svg>
-          </div>
+          {!unsigned && matrix && (
+            <div className="qr-box" role="img" aria-label={`Reference code matrix for ${card.twRef}`}>
+              <svg viewBox="0 0 21 21" width="100%" height="100%" shapeRendering="crispEdges" aria-hidden="true">
+                <rect width="21" height="21" fill="#FFFFFF" />
+                {matrix.map((row, r) =>
+                  row.map((cell, c) =>
+                    cell ? (
+                      <rect key={`${r}-${c}`} x={c} y={r} width="1" height="1" fill="#111317" />
+                    ) : null,
+                  ),
+                )}
+              </svg>
+            </div>
+          )}
         </div>
 
         {showActions && (
