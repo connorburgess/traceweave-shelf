@@ -27,6 +27,7 @@ const counts = { limits: 0, backup: 0, registerComponent: 0 };
 try {
   fs.writeFileSync(path.join(tmp, 'input-limits.cjs'), transpile('lib/input-limits.ts'));
   fs.writeFileSync(path.join(tmp, 'registration-label.cjs'), transpile('lib/registration-label.ts'));
+  fs.writeFileSync(path.join(tmp, 'claimed-date.cjs'), transpile('lib/claimed-date.ts'));
   // Transpile storage.ts with relative ./input-limits pointed to input-limits.cjs
   const storageCode = transpile('lib/storage.ts')
     .replaceAll('require("./input-limits")', 'require("./input-limits.cjs")')
@@ -114,6 +115,7 @@ try {
 
   // 3. RegisterTab pre-read empty/oversize, multi-drop, and pasted text limit checks
   const labels = load(path.join(tmp, 'registration-label.cjs'));
+  const claimedDate = load(path.join(tmp, 'claimed-date.cjs'));
   let slots = [];
   let cursor = 0;
   let effects = [];
@@ -155,6 +157,8 @@ try {
           ? { jsx: (tag, props) => ({ tag, props }), jsxs: (tag, props) => ({ tag, props }) }
           : p === '@/lib/registration-label'
             ? labels
+            : p === '@/lib/claimed-date'
+            ? claimedDate
             : p === '@/lib/crypto'
               ? { sha256Hex: async () => '0'.repeat(64), createSignedRegistrationBundle: async () => ({ bundle: {}, artifactSha256: '0'.repeat(64) }) }
               : p === '@/lib/storage'
