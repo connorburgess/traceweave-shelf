@@ -31,15 +31,21 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
   workers[0].onmessage({data:{result:value}});render();const staleDownload=button(downloadLabel).props.onClick;staleDownload();assert.equal(downloads,1);assertions++;
   if(lifetime){
    staleDownload();assert.equal(downloads,2,'current completed download remains usable');assertions++;
-   if(lifetime==='navigation')lease.cancelActive();
-   else {for(const slot of slots)slot?.cleanup?.();dead=true;}
-   staleDownload();assert.equal(downloads,2,name+': completed callback revoked after '+lifetime);assertions++;
+   // Leaving the tab (the panel stays mounted, hidden) keeps a completed download; unmount revokes it.
+   if(lifetime==='navigation'){lease.stopRunning();render();staleDownload();assert.equal(downloads,3,name+': completed download kept after leaving the tab');}
+   else {for(const slot of slots)slot?.cleanup?.();dead=true;staleDownload();assert.equal(downloads,2,name+': completed callback revoked after unmount');}
+   assertions++;
    continue;
   }
   select(selectors[0]);staleDownload();assert.equal(downloads,1);render();assert(!button(downloadLabel));assertions++;
   button(startLabel).props.onClick();render();const late=workers[1].onmessage,lateError=workers[1].onerror;
   find(n=>n.tag==='button'&&text(n).startsWith('Cancel')).props.onClick();late({data:{result:value}});lateError({});render();assert(!lease.busy);assert(!button(downloadLabel));assertions++;
-  button(startLabel).props.onClick();render();const afterUnmount=workers[2].onmessage;for(const slot of slots)slot?.cleanup?.();dead=true;afterUnmount({data:{result:value}});assert(!lease.busy);assertions++;
+  // Leaving the tab while a job runs stops it: worker ended, lease free, the tab says why and can start again.
+  button(startLabel).props.onClick();render();const leftBehind=workers[2],lateLeft=leftBehind.onmessage;
+  lease.stopRunning();render();assert(!lease.busy);assert.equal(leftBehind.terminated,1);assert.equal(button(startLabel).props.disabled,false);
+  assert(text(tree).includes('Stopped because you left this tab'),name+': stopped message shown');
+  lateLeft({data:{result:value}});render();assert(!button(downloadLabel));assertions++;
+  button(startLabel).props.onClick();render();const afterUnmount=workers[3].onmessage;for(const slot of slots)slot?.cleanup?.();dead=true;afterUnmount({data:{result:value}});assert(!lease.busy);assertions++;
  }
  // Production defaults are null; display heartbeat is outside the polite speech region.
  for(const file of ['FingerprintTab','CatalogueCompareTab','ReportReplayTab'])assert(fs.readFileSync(path.join(root,'src/components/'+file+'.tsx'),'utf8').includes('aria-live="off"'));

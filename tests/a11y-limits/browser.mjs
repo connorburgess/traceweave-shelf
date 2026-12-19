@@ -212,24 +212,26 @@ try {
   // Verify tablist ARIA wiring + ArrowRight / ArrowLeft / End / Home
   const tabAttrs = await evaluate(`(() => {
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-    const panel = document.querySelector('[role="tabpanel"]');
+    const panel = document.querySelector('[role="tabpanel"]:not([hidden])');
     const active = tabs.find(t => t.getAttribute('aria-selected') === 'true');
     return {
       count: tabs.length,
       rovingZeroCount: tabs.filter(t => t.tabIndex === 0).length,
       hasAriaControls: tabs.every(t => !!t.getAttribute('aria-controls')),
       panelMatches: !!panel && panel.id === active?.getAttribute('aria-controls') && panel.getAttribute('aria-labelledby') === active?.id,
-      groupDescriptions: tabs.map(t => document.getElementById(t.getAttribute('aria-describedby') || '')?.textContent.trim() ?? null),
-      tablistOwnsOnlyTabs: Array.from(document.querySelector('[role="tablist"]').querySelectorAll('[role]')).every(n => ['tab', 'none', 'presentation'].includes(n.getAttribute('role'))),
+      groupNames: tabs.map(t => t.closest('[role="tablist"]')?.getAttribute('aria-label') ?? null),
+      tablistsOwnOnlyTabs: Array.from(document.querySelectorAll('[role="tablist"]')).every(list => Array.from(list.children).every(n => n.getAttribute('role') === 'tab')),
+      tablistCount: document.querySelectorAll('[role="tablist"]').length,
     };
   })()`);
   assert.equal(tabAttrs.count, 8);
   assert.equal(tabAttrs.rovingZeroCount, 1);
   assert.equal(tabAttrs.hasAriaControls, true);
   assert.equal(tabAttrs.panelMatches, true);
-  // Group labels reach screen readers as each tab's description; the tablist still owns only tabs.
-  assert.deepEqual(tabAttrs.groupDescriptions, ['Your records', 'Your records', 'Your records', 'Find reuse', 'Find reuse', 'Find reuse', 'Advanced', 'Advanced']);
-  assert.equal(tabAttrs.tablistOwnsOnlyTabs, true);
+  // Each group is its own tablist named by its visible label, and each tablist owns only tabs.
+  assert.equal(tabAttrs.tablistCount, 3);
+  assert.deepEqual(tabAttrs.groupNames, ['Your records', 'Your records', 'Your records', 'Find reuse', 'Find reuse', 'Find reuse', 'Advanced', 'Advanced']);
+  assert.equal(tabAttrs.tablistsOwnOnlyTabs, true);
 
   await evaluate(`document.querySelector('[role="tab"][aria-selected="true"]').focus()`);
   await key('ArrowRight');
@@ -307,37 +309,38 @@ try {
   assert((await evaluate(`document.activeElement.textContent`)).includes('Keys & Backup'));
 
   // === 3. Input-limit handling on Register, Verify, and Compare ===
+  // Visited tabs stay mounted but hidden, so lookups are scoped to the visible panel.
   await evaluate(`document.querySelector('#tab-register').click()`);
   await wait(`!!document.querySelector('#reg-subject')`);
   const readsBeforeReg = await evaluate('window.__fileReads');
-  await chooseFile('input[type="file"]', emptyFile);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('empty (0 bytes)')`);
-  await chooseFile('input[type="file"]', over16MiBFile);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('refused before reading')`);
+  await chooseFile('[role="tabpanel"]:not([hidden]) input[type="file"]', emptyFile);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('empty (0 bytes)')`);
+  await chooseFile('[role="tabpanel"]:not([hidden]) input[type="file"]', over16MiBFile);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('refused before reading')`);
   assert.equal(await evaluate('window.__fileReads'), readsBeforeReg);
 
   // Verify tab input limits (0-byte bundle, >4 MiB bundle pre-read, 0-byte artifact, >16 MiB artifact pre-read)
   await evaluate(`document.querySelector('#tab-verify').click()`);
   await wait(`!!document.querySelector('textarea[aria-label="Registration bundle JSON"]')`);
   const readsBeforeVerify = await evaluate('window.__fileReads');
-  await chooseFile('input[type="file"]', emptyFile, 0);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('empty (0 bytes)')`);
-  await chooseFile('input[type="file"]', over4MiBFile, 0);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('refused before reading')`);
-  await chooseFile('input[type="file"]', emptyFile, 1);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('Original file is empty')`);
-  await chooseFile('input[type="file"]', over16MiBFile, 1);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('refused before reading')`);
+  await chooseFile('[role="tabpanel"]:not([hidden]) input[type="file"]', emptyFile, 0);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('empty (0 bytes)')`);
+  await chooseFile('[role="tabpanel"]:not([hidden]) input[type="file"]', over4MiBFile, 0);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('refused before reading')`);
+  await chooseFile('[role="tabpanel"]:not([hidden]) input[type="file"]', emptyFile, 1);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('Original file is empty')`);
+  await chooseFile('[role="tabpanel"]:not([hidden]) input[type="file"]', over16MiBFile, 1);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('refused before reading')`);
   assert.equal(await evaluate('window.__fileReads'), readsBeforeVerify);
 
   // Malformed bundle JSON in Verify does not crash
   await setInputValue('textarea[aria-label="Registration bundle JSON"]', '{broken json');
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Verify registration bundle')).click()`);
-  await wait(`!!document.querySelector('[role="alert"] details summary')`);
+  await wait(`!!document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"] details summary')`);
 
   // Verify <summary> focus ring is present
-  await evaluate(`document.querySelector('[role="alert"] details summary').focus()`);
-  const summaryRing = await evaluate(`getComputedStyle(document.querySelector('[role="alert"] details summary')).boxShadow`);
+  await evaluate(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"] details summary').focus()`);
+  const summaryRing = await evaluate(`getComputedStyle(document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"] details summary')).boxShadow`);
   assert.notEqual(summaryRing, 'none', 'summary element should receive visible focus ring');
 
   // Compare tab input limits (invalid filename & >1 MiB input)
@@ -345,7 +348,7 @@ try {
   await wait(`!!document.querySelector('#cmp-ref')`);
   await setInputValue('input[aria-label="Reference filename"]', 'Invalid Name!.go');
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Run offline comparison')).click()`);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('Reference filename must be')`);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('Reference filename must be')`);
   await setInputValue('input[aria-label="Reference filename"]', 'ledger_hash.go');
   await evaluate(`(() => {
     const el = document.querySelector('#cmp-ref');
@@ -353,7 +356,7 @@ try {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Run offline comparison')).click()`);
-  await wait(`document.querySelector('[role="alert"]')?.textContent.includes('exceeds the 1,048,576-byte limit')`);
+  await wait(`document.querySelector('[role="tabpanel"]:not([hidden]) [role="alert"]')?.textContent.includes('exceeds the 1,048,576-byte limit')`);
 
   // Reset Compare to default profile and run a real comparison so the results table renders
   await evaluate(`Array.from(document.querySelectorAll('.filter-btn')).find(b => b.textContent.trim() === 'go-tokens').click()`);
@@ -404,7 +407,7 @@ try {
       return true;
     }).length;
     const genericAriaLabels = Array.from(document.querySelectorAll('div[aria-label], span[aria-label]')).filter((el) => !el.getAttribute('role')).length;
-    const caption = document.querySelector('table caption');
+    const caption = document.querySelector('[role="tabpanel"]:not([hidden]) table caption');
     const captionWidth = caption ? Math.round(caption.getBoundingClientRect().width) : null;
     return { label: ${JSON.stringify(label)}, vw, vh, sw, overflow: sw > vw, headerH, offenders: offenders.slice(0, 5), unlabeledInputs, genericAriaLabels, captionWidth };
   })()`);

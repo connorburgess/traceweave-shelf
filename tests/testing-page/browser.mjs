@@ -127,7 +127,12 @@ try {
  }
  // Unmount/remount while the initial recipe is pending, then cancel the new load
  // before any config is available. Neither old load may resurrect the component.
- holdRecipe='D2';await choosePending('D2');await awaitRecipe();await button('Replay report');await key('Enter');releaseRecipe();holdRecipe='D1';await button('How matching works');await key('Enter');await awaitRecipe();beforeJobs=await evaluate('window.__jobs.length');await cancelRecipe();releaseRecipe();await stayedCancelled(beforeJobs);assert((await evaluate(`document.querySelector('[role="status"]').textContent`)).includes('Retry / reset recipe'));await choose('D1');
+ // Leaving the tab keeps it mounted but hidden: a recipe still loading finishes while hidden, and no
+ // live comparison starts until the tab is shown again, when it runs once for the loaded recipe.
+ holdRecipe='D2';await choosePending('D2');await awaitRecipe();await button('Replay report');await key('Enter');releaseRecipe();await delay(300);
+ const hiddenJobs=await evaluate('window.__jobs.length');await delay(1000);assert.equal(await evaluate('window.__jobs.length'),hiddenJobs,'no live job while the tab is hidden');
+ await button('How matching works');await key('Enter');await wait(`document.body.innerText.includes('native body digest reproduced')`);assert.equal(await evaluate('window.__jobs.length'),hiddenJobs+1,'one live job once shown');
+ holdRecipe='D1';await choosePending('D1');await awaitRecipe();beforeJobs=await evaluate('window.__jobs.length');await cancelRecipe();releaseRecipe();await stayedCancelled(beforeJobs);assert((await evaluate(`document.querySelector('[role="status"]').textContent`)).includes('Existing editor bytes retained'));await choose('D1');
  // Same-turn selection/cancel also covers cancellation before an effect starts.
  beforeJobs=await evaluate('window.__jobs.length');await evaluate(`(()=>{const buttons=Array.from(document.querySelectorAll('button'));buttons.find(b=>b.textContent==='D2 · Rename identifiers').click();buttons.find(b=>b.textContent==='Cancel live comparison').click();})()`);await stayedCancelled(beforeJobs);await choose('D1');
  retain('recipe-load-regressions.json',{sameTurnSelectCancel:true,realFetchCancelLateSuccess:true,nonAbortableCancelLateSuccess:true,nonAbortableCancelLateFailure:true,explicitEditResumesLoadedConfig:true,newSelectionSupersedesLateSuccessAndFailure:true,unmountAndInitialLoadCancel:true,explicitRetryRecovers:true});

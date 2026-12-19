@@ -35,7 +35,7 @@ type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "cata
 
 type TabGroup = "records" | "reuse" | "advanced";
 
-// One flat list keeps the arrow-key order; each tab's group label is read as its description.
+// One flat list keeps the arrow-key order across the three grouped tablists.
 const WORKSPACE_TABS: Array<{ id: TabId; label: string; hash: string; group: TabGroup }> = [
   { id: "shelf", label: "Shelf", hash: "shelf", group: "records" },
   { id: "register", label: "Register", hash: "register", group: "records" },
@@ -55,6 +55,9 @@ const TAB_GROUPS: Array<{ id: TabGroup; label: string }> = [
 
 const KEY_NOTICE_DISMISSED = "tw_shelf_key_notice_dismissed_v1";
 
+/** Title on the Shelf tab and in the static HTML; other tabs use "<tab> · Traceweave Shelf". */
+const SITE_TITLE = "Traceweave Shelf — Local Registration, Verification & Fingerprint Comparison";
+
 function tabFromHash(hash: string): TabId | null {
   const name = hash.replace(/^#/, "");
   return WORKSPACE_TABS.find((t) => t.hash === name)?.id ?? null;
@@ -67,24 +70,27 @@ function hashForTab(tab: TabId): string {
 export function ShelfApp() {
   const [coreLease]=useState(()=>new CoreJobLease());
   const [activeTab, updateActiveTab] = useState<TabId>("shelf");
+  // Tabs opened at least once stay mounted (hidden when not selected), so leaving a tab
+  // keeps its files, pasted text and results. See showTab for what stops on leaving.
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<TabId>>(() => new Set<TabId>());
+  const showTab = (tab: TabId) => {
+    setVisitedTabs((prev) => (prev.has(tab) ? prev : new Set(prev).add(tab)));
+    updateActiveTab(tab);
+  };
   // After a registration, Register shows its own back-up prompt; the one-time notice waits until the user leaves.
   const [registerPromptShown, setRegisterPromptShown] = useState(false);
-  const setActiveTab=(tab:TabId)=>{if(tab!==activeTab)coreLease.cancelActive();if(tab!==activeTab)setRegisterPromptShown(false);updateActiveTab(tab);};
-  // Activating a tab (click, Enter, a link) adds a history entry, so Back and Forward move
-  // between tabs. The first arrow-key move away from a tab adds one entry and later arrow
-  // moves replace it, so Back returns to the tab the arrows started from. No hash already
-  // means Shelf, so going to Shelf from there replaces it.
-  // The entry an arrow run added is marked in history.state, so Back, Forward and
-  // activation end the run without any extra component state.
-  const selectTab = (tab: TabId, via: "activate" | "arrow" = "activate") => {
+  // Leaving a tab stops an engine job that is still running there, so a hidden tab never
+  // keeps working or holds the shared lease. Finished results stay and remain downloadable.
+  const setActiveTab=(tab:TabId)=>{if(tab!==activeTab){coreLease.stopRunning();setRegisterPromptShown(false);}showTab(tab);};
+  // Activating a tab (click, Enter or Space, a link) adds a history entry, so Back and
+  // Forward move between tabs. No hash already means Shelf, so going to Shelf from there replaces it.
+  const selectTab = (tab: TabId) => {
     setActiveTab(tab);
     const hash = hashForTab(tab);
     const current = window.location.hash;
     if (current !== hash) {
-      const state = via === "arrow" ? { tabArrowRun: true } : null;
-      const inArrowRun = (window.history.state as { tabArrowRun?: boolean } | null)?.tabArrowRun === true;
-      if ((via === "arrow" && inArrowRun) || (current === "" && tab === "shelf")) window.history.replaceState(state, "", hash);
-      else window.history.pushState(state, "", hash);
+      if (current === "" && tab === "shelf") window.history.replaceState(null, "", hash);
+      else window.history.pushState(null, "", hash);
     }
     window.scrollTo(0, 0);
   };
@@ -124,7 +130,7 @@ export function ShelfApp() {
         setKeyNoticeDismissed(false);
       }
       const fromHash = tabFromHash(window.location.hash);
-      if (fromHash) updateActiveTab(fromHash);
+      if (fromHash) showTab(fromHash);
     });
     return () => {
       cancelled = true;
@@ -298,6 +304,8 @@ export function ShelfApp() {
     return () => window.cancelAnimationFrame(frame);
   }, [activeTab, updateTabEdges]);
 
+  // Manual activation (WAI-ARIA tabs pattern): arrows, Home and End only move focus between
+  // tabs, across all three groups; Enter or Space (the button's own click) selects.
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null;
     if (e.key === "ArrowRight") nextIndex = (index + 1) % WORKSPACE_TABS.length;
@@ -307,14 +315,75 @@ export function ShelfApp() {
     if (nextIndex === null) return;
     e.preventDefault();
     const nextTab = WORKSPACE_TABS[nextIndex];
-    selectTab(nextTab.id, "arrow");
     const el = tabRefs.current[nextTab.id];
     el?.focus();
     el?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   };
 
+  const renderPanel = (tab: TabId) => {
+    switch (tab) {
+      case "shelf":
+        return (
+          <ShelfTab
+            cards={cards}
+            loadingSamples={loadingSamples}
+            onLoadSamples={() => void handleLoadSamples()}
+            onClearSamples={handleClearSamples}
+            onGoRegister={() => selectTab("register")}
+            onGoVerify={() => selectTab("verify")}
+            onGoMatching={() => selectTab("testing")}
+            onBackUpKey={() => setDrawerOpen(true)}
+            onVerifyCard={handleVerifyCard}
+            onDeleteCard={handleDeleteCard}
+          />
+        );
+      case "register":
+        // Register signs with the local key and never uses the core job lease.
+        return (
+          <RegisterTab
+            activeKey={activeKey}
+            policy={policy}
+            onEnsureKey={handleEnsureKey}
+            onCardCreated={handleCardCreated}
+            onVerifyCard={handleVerifyCard}
+            onViewShelf={() => selectTab("shelf")}
+            onOpenKeys={() => setDrawerOpen(true)}
+          />
+        );
+      case "verify":
+        return (
+          <VerifyTab
+            key={preloadedVerifyCard?.id ?? "verify-default"}
+            cards={cards}
+            policy={policy}
+            preloadedCard={preloadedVerifyCard}
+            lease={coreLease}
+            shown={activeTab === "verify"}
+          />
+        );
+      case "fingerprint":
+        return <FingerprintTab lease={coreLease} />;
+      case "compare":
+        return <CompareTab lease={coreLease} />;
+      case "catalogue-compare":
+        return <CatalogueCompareTab lease={coreLease} />;
+      case "report-replay":
+        return <ReportReplayTab lease={coreLease} />;
+      case "testing":
+        return <TestingPageTab shown={activeTab === "testing"} />;
+    }
+  };
+
+  // The page title follows the tab. React places this <title> in the document head; the
+  // root layout's metadata deliberately has no title, so this is the only one.
+  const pageTitle =
+    activeTab === "shelf"
+      ? SITE_TITLE
+      : `${WORKSPACE_TABS.find((t) => t.id === activeTab)?.label ?? "Shelf"} · Traceweave Shelf`;
+
   return (
     <div className="shell">
+      <title>{pageTitle}</title>
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
@@ -405,48 +474,48 @@ export function ShelfApp() {
             data-more-left={tabEdges.left || undefined}
             data-more-right={tabEdges.right || undefined}
           >
-            <div
-              ref={tabScrollerRef}
-              className="nav-tabs"
-              role="tablist"
-              aria-label="Workspace sections"
-              onScroll={updateTabEdges}
-            >
+            <div ref={tabScrollerRef} className="nav-tabs" onScroll={updateTabEdges}>
               {TAB_GROUPS.map((group) => (
-                <div key={group.id} role="none" className={`nav-group nav-group-${group.id}`}>
-                  {/* A tablist may own only tabs, so the visible label is hidden from the
-                      tree and given to each of its tabs as their description instead. */}
-                  <span id={`tab-group-${group.id}`} className="nav-group-label" aria-hidden="true">
+                <div key={group.id} className={`nav-group nav-group-${group.id}`}>
+                  {/* Each group is its own tablist, named by its visible label, so every
+                      tablist owns only tabs. Arrow keys still run through all eight tabs. */}
+                  {/* aria-label rather than aria-labelledby: the label is shown in capitals by CSS,
+                      and Chrome would take the capitals into the name. */}
+                  <span className="nav-group-label" aria-hidden="true">
                     {group.label}
                   </span>
-                  {WORKSPACE_TABS.map((tab, index) => {
-                    if (tab.group !== group.id) return null;
-                    const count = tab.id === "shelf" ? cards.length : undefined;
-                    const selected = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        ref={(el) => {
-                          tabRefs.current[tab.id] = el;
-                        }}
-                        id={`tab-${tab.id}`}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        aria-controls={`panel-${tab.id}`}
-                        aria-describedby={`tab-group-${group.id}`}
-                        tabIndex={selected ? 0 : -1}
-                        className="nav-tab"
-                        onKeyDown={(e) => handleTabKeyDown(e, index)}
-                        onClick={() => selectTab(tab.id)}
-                      >
-                        <span>{tab.label}</span>
-                        {count !== undefined && count > 0 && (
-                          <span className="tab-count">{count}</span>
-                        )}
-                      </button>
-                    );
-                  })}
+                  <div role="tablist" aria-label={group.label} className="nav-group-tabs">
+                    {WORKSPACE_TABS.map((tab, index) => {
+                      if (tab.group !== group.id) return null;
+                      const count = tab.id === "shelf" ? cards.length : undefined;
+                      const selected = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          ref={(el) => {
+                            tabRefs.current[tab.id] = el;
+                          }}
+                          id={`tab-${tab.id}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          aria-controls={`panel-${tab.id}`}
+                          aria-label={count ? `${tab.label}, ${count} ${count === 1 ? "card" : "cards"}` : undefined}
+                          tabIndex={selected ? 0 : -1}
+                          className="nav-tab"
+                          onKeyDown={(e) => handleTabKeyDown(e, index)}
+                          onClick={() => selectTab(tab.id)}
+                        >
+                          <span>{tab.label}</span>
+                          {/* Always in the row so the first card does not shift the tabs;
+                              empty and invisible while the Shelf has no cards. */}
+                          {count !== undefined && (
+                            <span className="tab-count" aria-hidden="true">{count > 0 ? count : null}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ))}
             </div>
@@ -490,55 +559,18 @@ export function ShelfApp() {
       )}
 
       <main id="main-content" tabIndex={-1} className="main-content">
-        <div
-          id={`panel-${activeTab}`}
-          role="tabpanel"
-          aria-labelledby={`tab-${activeTab}`}
-          className="container"
-        >
-          {activeTab === "shelf" && (
-            <ShelfTab
-              cards={cards}
-              loadingSamples={loadingSamples}
-              onLoadSamples={() => void handleLoadSamples()}
-              onClearSamples={handleClearSamples}
-              onGoRegister={() => selectTab("register")}
-              onGoVerify={() => selectTab("verify")}
-              onGoMatching={() => selectTab("testing")}
-              onBackUpKey={() => setDrawerOpen(true)}
-              onVerifyCard={handleVerifyCard}
-              onDeleteCard={handleDeleteCard}
-            />
-          )}
-
-          {activeTab === "register" && (
-            <RegisterTab
-              activeKey={activeKey}
-              policy={policy}
-              onEnsureKey={handleEnsureKey}
-              onCardCreated={handleCardCreated}
-              onVerifyCard={handleVerifyCard}
-              onViewShelf={() => selectTab("shelf")}
-              onOpenKeys={() => setDrawerOpen(true)}
-            />
-          )}
-
-          {activeTab === "verify" && (
-            <VerifyTab
-              key={preloadedVerifyCard?.id ?? "verify-default"}
-              cards={cards}
-              policy={policy}
-              preloadedCard={preloadedVerifyCard}
-              lease={coreLease}
-            />
-          )}
-
-          {activeTab === "fingerprint" && <FingerprintTab lease={coreLease} />}
-          {activeTab === "compare" && <CompareTab lease={coreLease} />}
-          {activeTab === "catalogue-compare" && <CatalogueCompareTab lease={coreLease} />}
-          {activeTab === "report-replay" && <ReportReplayTab lease={coreLease} />}
-          {activeTab === "testing" && <TestingPageTab />}
-        </div>
+        {WORKSPACE_TABS.map((tab) => (
+          <div
+            key={tab.id}
+            id={`panel-${tab.id}`}
+            role="tabpanel"
+            aria-labelledby={`tab-${tab.id}`}
+            className="container"
+            hidden={tab.id !== activeTab}
+          >
+            {(tab.id === activeTab || visitedTabs.has(tab.id)) && renderPanel(tab.id)}
+          </div>
+        ))}
       </main>
 
       <footer className="site-footer">

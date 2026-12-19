@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { CoreJobLease } from "./core-job";
+/** Shown when a job was stopped because the user left its tab before it finished. */
+export const STOPPED_ON_LEAVE="Stopped because you left this tab before it finished. Nothing was produced; run it again.";
 /** UI adapter; mocked/controller tests are not event-to-presentation measurements. */
 export function useCoreJob(lease: CoreJobLease, initial: string) {
   const [busy,setBusy]=useState(false), [status,setStatus]=useState(initial), [heartbeat,setHeartbeat]=useState("");
@@ -24,7 +26,8 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
     setBusy(true);setHeartbeat("");
     // A terminal callback may run synchronously if construction/postMessage throws.
     const finish=()=>{clearPhase();if(mounted.current){setBusy(false);setHeartbeat("");}};
-    const job=lease.start<T>(factory,input,{
+    let job:ReturnType<CoreJobLease["start"]>|null=null;
+    job=lease.start<T>(factory,input,{
       phase:phase=>{
         pendingPhase.current=phase;
         if(phaseTimer.current===null)phaseTimer.current=setTimeout(()=>{
@@ -34,6 +37,8 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
       },
       result:value=>{finish();if(mounted.current)result(value);},
       error:message=>{finish();if(mounted.current)error(message);},
+      // Leaving the tab stopped this job: report it like a failure, then say why in the status line.
+      stopped:()=>{if(job===null || handle.current!==job)return;finish();if(mounted.current){error(STOPPED_ON_LEAVE);setStatus("Stopped when you left this tab.");}},
     });
     // Retain terminal authority for download guards and unmount cleanup.
     handle.current=job;

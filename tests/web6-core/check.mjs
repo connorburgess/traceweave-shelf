@@ -72,6 +72,20 @@ try {
  const throwing=worker();throwing.postMessage=()=>{throw Error('post');};lease.start(()=>throwing,{},callbacks);test('lifecycle','postfailure releases',()=>{assert(!lease.busy);assert.equal(throwing.terminated,1);});
  w=worker();lease.start(()=>w,{},callbacks);w.onerror({});test('lifecycle','asset or worker error releases',()=>assert(!lease.busy));
  w=worker();lease.start(()=>w,{},callbacks);lease.cancelActive();test('lifecycle','navigation synchronously invalidates',()=>assert(!lease.busy));
+ {
+  // Leaving a tab: stopRunning ends the running job and tells its owner once; finished results stay valid,
+  // including after another tab starts and finishes its own job on the shared lease.
+  const stops=[],cb={phase(){},result(){},error:v=>stops.push('error:'+v),stopped:()=>stops.push('stopped')};
+  const done=worker(),finished=lease.start(()=>done,{},cb);done.onmessage({data:{result:'kept'}});
+  const other=worker(),otherJob=lease.start(()=>other,{},cb);
+  test('lifecycle','another tab starting keeps a finished result valid',()=>assert(finished.isValid()));
+  const late=other.onmessage;lease.stopRunning();lease.stopRunning();
+  test('lifecycle','stopRunning ends the running job and notifies once',()=>{assert(!lease.busy);assert.equal(other.terminated,1);assert.deepEqual(stops,['stopped']);assert(!otherJob.isValid());});
+  late({data:{result:'late'}});test('lifecycle','late result after stop ignored',()=>assert.deepEqual(stops,['stopped']));
+  test('lifecycle','stopRunning keeps the finished result valid',()=>assert(finished.isValid()));
+  lease.stopRunning();test('lifecycle','stopRunning with nothing running is a no-op',()=>{assert(finished.isValid());assert.deepEqual(stops,['stopped']);});
+  finished.cancel();test('lifecycle','own cancel does not report stopped',()=>assert.deepEqual(stops,['stopped']));
+ }
  const reentrant=new CoreJobLease(()=>{reentrant.start(worker,{},callbacks);});w=worker();let r=reentrant.start(()=>w,{},callbacks);r.cancel();test('lifecycle','observer reentry isolated',()=>{assert(!reentrant.busy);assert.equal(r.observationCoverage,'incomplete');});
  w=worker();lease.start(()=>{lease.cancelActive();return w;},{},callbacks);test('lifecycle','cancel during construction',()=>{assert(!lease.busy);assert.equal(w.sent.length,0);assert.equal(w.terminated,1);});
  const records=[];const o=obs.createObservation(1,v=>records.push(v),2,()=>({timeOrigin:10,now:20}));o.emit('read','start',1);o.emit('read','end',1);o.emit('compare','start');
@@ -124,6 +138,8 @@ try {
  advance(1000);h=render();test('hook','heartbeat truthful',()=>assert(h.heartbeat.includes('not engine progress')));
  h.invalidate();h=render();const saved=hw.onmessage;saved({data:{result:'stale'}});advance(1000);h=render();test('hook','cancel clears timers/output',()=>{assert(!h.busy);assert.equal(h.heartbeat,'');assert.deepEqual(results,[]);});
  hw=worker();h.run(()=>hw,{},v=>results.push(v),()=>{});h=render();hw.onmessage({data:{phase:'must not publish'}});hlease.cancelActive();advance(1000);h=render();test('hook','external navigation blocks queued phase',()=>assert.notEqual(h.status,'must not publish'));h.invalidate();h=render();
+ {const errors=[];hw=worker();h.run(()=>hw,{},v=>results.push(v),v=>errors.push(v));h=render();hw.onmessage({data:{phase:'running'}});hlease.stopRunning();advance(1000);h=render();
+  test('hook','leaving the tab stops the job and says why',()=>{assert(!h.busy);assert(!hlease.busy);assert.equal(h.heartbeat,'');assert.equal(errors.length,1);assert.match(errors[0],/Stopped because you left this tab/);assert.equal(h.status,'Stopped when you left this tab.');});}
  hw=worker();h.run(()=>hw,{},v=>results.push(v),()=>{});h=render();advance(1000);hw.onmessage({data:{result:'complete'}});advance(1000);h=render();test('hook','terminal clears heartbeat before effect cleanup',()=>{assert.equal(h.heartbeat,'');assert.deepEqual(results,['complete']);});results=[];
  hw=worker();h.run(()=>hw,{},v=>results.push(v),()=>{});h=render();const msg=hw.onmessage;for(const slot of slots)slot?.cleanup?.();unmounted=true;msg({data:{result:'unmounted'}});advance(1000);test('hook','unmount blocks callbacks and clears timers',()=>{assert.deepEqual(results,[]);assert(!hlease.busy);});
  counts.components=checkComponents({root,tmp,load,compile,CoreJobLease});

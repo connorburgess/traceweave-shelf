@@ -16,6 +16,6 @@ Register still uses the main-thread path (`runOfflineVerify`). Its Stop and rece
 `npm run test:legacy-workers`:
 
 - byte identity: for every frozen profile's sample pair (both directions, self-compare, default names, an oversized input and an unknown profile) and for the public registration fixture across trust, original-file, mismatch, empty-file, simulated and malformed cases, the worker's message serialises identically to the pre-worker `src/lib/wasm.ts` (`BASELINE_REVISION`, default `e3315ff`) on the pinned WASM, errors included;
-- component lifecycle with mocked React and Worker: Start acquires the lease, a second Start starts nothing, Cancel terminates the worker and late results are ignored, a tab change (`lease.cancelActive()`) and unmount cancel, a profile change cancels, and limit refusals start no worker.
+- component lifecycle with mocked React and Worker: Start acquires the lease, a second Start starts nothing, Cancel terminates the worker and late results are ignored, a tab change (`lease.stopRunning()`, which also shows why the job stopped and keeps finished results) and unmount cancel, a profile change cancels, and limit refusals start no worker.
 
 These are code tests, not browser or WEB.6 measurements.

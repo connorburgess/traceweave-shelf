@@ -103,9 +103,11 @@ try {
     throw new Error('Timeout: ' + expr + '\n' + (await evaluate('document.body.innerText')));
   };
   const key = async (k, modifiers = 0) => {
-    const vk = { Enter: 13, Tab: 9, Escape: 27, ArrowRight: 39, ArrowLeft: 37, Home: 36, End: 35 }[k] || 0;
-    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, modifiers, windowsVirtualKeyCode: vk });
-    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, modifiers, windowsVirtualKeyCode: vk });
+    const vk = { Enter: 13, Tab: 9, Escape: 27, ArrowRight: 39, ArrowLeft: 37, Home: 36, End: 35, ' ': 32 }[k] || 0;
+    const code = k === ' ' ? 'Space' : k;
+    const text = k === 'Enter' ? '\r' : k === ' ' ? ' ' : undefined;
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, modifiers, windowsVirtualKeyCode: vk, text });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, modifiers, windowsVirtualKeyCode: vk });
   };
   // A real pointer click at the element's centre, so the browser applies its own focus rules.
   const click = async (selectorExpr) => {
@@ -167,10 +169,10 @@ try {
     counts.firstScreen++;
   }
 
-  // 2. Phone: hidden tabs are signalled, and the arrow keys still reach every tab in order.
+  // 2. Phone: hidden tabs are signalled, and the arrow keys still reach every tab in order (focus only; Shelf stays selected).
   {
     const cue = await evaluate(`(() => {
-      const list = document.querySelector('[role="tablist"]');
+      const list = document.querySelector('.nav-tabs');
       const right = document.querySelector('.nav-scroll-cue-right');
       return { scrolls: list.scrollWidth > list.clientWidth, rightShown: getComputedStyle(right).display !== 'none' };
     })()`);
@@ -196,6 +198,7 @@ try {
     assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Replay report');
     await key('ArrowRight');
     assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Shelf');
+    assert.equal(await selectedTab(), 'Shelf', 'arrow keys move focus without selecting');
     await shot('phone-390x844-tabs');
     counts.tabs++;
   }
@@ -204,18 +207,26 @@ try {
   await viewport(1366, 900, false);
   await load(origin + '/');
   assert.equal(await selectedTab(), 'Shelf');
-  // The brand on a bare URL replaces the entry. A run of arrow-key moves adds one entry, so Back returns to where it started.
+  // The brand on a bare URL replaces the entry. Arrow keys only move focus and add no entry;
+  // Enter or Space selects the focused tab and adds one entry each.
   const startLength = await evaluate('history.length');
   await evaluate(`document.querySelector('.brand-title').click()`);
   await wait(`location.hash === '#shelf'`);
   assert.equal(await evaluate('history.length'), startLength, 'brand on a bare URL adds no entry');
   await evaluate(`document.querySelector('[role="tab"][aria-selected="true"]').focus()`);
   await key('ArrowRight');
+  await delay(200);
+  assert.equal(await evaluate('location.hash'), '#shelf', 'arrow move does not select');
+  assert.equal(await evaluate('history.length'), startLength, 'arrow move adds no entry');
+  await key('Enter');
   await wait(`location.hash === '#register'`);
-  assert.equal(await evaluate('history.length'), startLength + 1, 'first arrow move adds one entry');
+  assert.equal(await evaluate('history.length'), startLength + 1, 'Enter selects and adds one entry');
   await key('ArrowRight');
+  await key(' ');
   await wait(`location.hash === '#verify'`);
-  assert.equal(await evaluate('history.length'), startLength + 1, 'later arrow moves replace it');
+  assert.equal(await evaluate('history.length'), startLength + 2, 'Space selects and adds one entry');
+  await evaluate('history.back()');
+  await wait(`location.hash === '#register'`);
   await evaluate('history.back()');
   await wait(`location.hash === '#shelf'`);
   await wait(`document.querySelector('[role="tab"][aria-selected="true"]').textContent.trim() === 'Shelf'`);
@@ -235,7 +246,7 @@ try {
   for (const [hash, label] of [['fingerprint', 'Fingerprint'], ['catalogue-comparison', 'Catalogue comparison'], ['replay-report', 'Replay report'], ['compare', 'Compare text'], ['register', 'Register']]) {
     await load(`${origin}/#${hash}`);
     assert.equal(await selectedTab(), label, `#${hash} opens ${label}`);
-    assert.equal(await evaluate(`document.querySelector('[role="tabpanel"]').id`), await evaluate(`${tabByText(label)}.getAttribute('aria-controls')`));
+    assert.equal(await evaluate(`document.querySelector('[role="tabpanel"]:not([hidden])').id`), await evaluate(`${tabByText(label)}.getAttribute('aria-controls')`));
   }
   // The skip link's #main-content hash leaves the current tab alone.
   await evaluate(`document.querySelector('.skip-link').click()`);
