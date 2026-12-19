@@ -5,10 +5,12 @@ import type { SourceMetadata } from "./fingerprint";
 import { INPUT_LIMIT, OUTPUT_LIMIT } from "./fingerprint";
 import { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./catalogue-compare";
 export type ReplayKind = "body" | "report";
+/** "auto": the worker detects the format with the engine's own validators. */
+export type ReplaySelectionKind = ReplayKind | "auto";
 import { REPORT_LIMIT, requireDocument } from "./core-admission";
 export { REPORT_LIMIT } from "./core-admission";
 export interface ReplaySelection {
-  kind: ReplayKind;
+  kind: ReplaySelectionKind;
   loaded: SourceMetadata | null;
   config: SourceMetadata | null;
   reference: SourceMetadata | null;
@@ -18,12 +20,69 @@ export interface ReplaySelection {
 export interface ReplayFiles extends Omit<ReplaySelection, "loaded" | "config" | "reference" | "candidate" | "suppression"> {
   loaded: File | null; config: File | null; reference: File | null; candidate: File | null; suppression: File | null;
 }
+export type ReplayInputRole = "config" | "reference" | "candidate" | "suppression";
+export interface ReplayInputCheck {
+  role: ReplayInputRole;
+  /** SHA-256 the loaded report records for this input ("none" for no suppression). */
+  recorded: string;
+  /** SHA-256 of the supplied file, or "none" when no file was supplied. */
+  supplied: string;
+  matches: boolean;
+  /** Another recorded input this file matches instead, for example a swapped catalogue. */
+  matchesRecordedRole?: ReplayInputRole;
+}
 export interface ReplayResult {
   kind: ReplayKind; expectedDigest: string; actualDigest: string; reproduced: boolean;
   status: string; rejection?: string; bytes: Uint8Array; preview: string; truncated: boolean;
+  inputChecks?: ReplayInputCheck[];
+}
+const RECORDED_KEY: Record<ReplayInputRole, string> = {
+  config: "comparisonConfigSha256",
+  reference: "referenceCatalogueSha256",
+  candidate: "candidateCatalogueSha256",
+  suppression: "suppressionCatalogueSha256",
+};
+/**
+ * Compare each supplied file's SHA-256 with the input digest the loaded report records.
+ * `loadedJson` must already have passed the engine validator for `kind`.
+ */
+export function checkReplayInputs(tw: TraceweaveWasmInstance, kind: ReplayKind, loadedJson: unknown, supplied: Record<ReplayInputRole, Uint8Array | null>): ReplayInputCheck[] | undefined {
+  const body = kind === "report" ? (loadedJson as { body?: unknown })?.body : loadedJson;
+  const inputs = (body as { inputs?: Record<string, unknown> })?.inputs;
+  if (!inputs || typeof inputs !== "object") return undefined;
+  const roles = Object.keys(RECORDED_KEY) as ReplayInputRole[];
+  const recorded = {} as Record<ReplayInputRole, string>;
+  for (const role of roles) {
+    const value = inputs[RECORDED_KEY[role]];
+    if (typeof value !== "string") return undefined;
+    recorded[role] = value;
+  }
+  return roles.map(role => {
+    const bytes = supplied[role];
+    const digest = bytes ? tw.sha256Hex(bytes) : "none";
+    const check: ReplayInputCheck = { role, recorded: recorded[role], supplied: digest, matches: digest === recorded[role] };
+    if (!check.matches && digest !== "none") {
+      const other = roles.find(r => r !== role && recorded[r] === digest);
+      if (other) check.matchesRecordedRole = other;
+    }
+    return check;
+  });
+}
+/**
+ * Detect body or full report with the pinned engine's validators. The two formats are
+ * disjoint (a report has exactly "body" and "provenance"; a body has neither), so at
+ * most one validator accepts a file. Fail closed if neither, or somehow both, accept it.
+ */
+export function detectReplayKind(tw: TraceweaveWasmInstance, loaded: Uint8Array): ReplayKind {
+  if (loaded.length > REPORT_LIMIT) throw new Error("Existing report/body exceeds byte limit.");
+  const body = tw.validate("body", loaded), report = tw.validate("report", loaded);
+  if (body.ok && report.ok) throw new Error("The saved report is valid as both a report body and a full report; replay refused.");
+  if (body.ok) return "body";
+  if (report.ok) return "report";
+  throw new Error(`The saved report is not a Traceweave report or report body. As a report body: ${body.message}. As a full report: ${report.message}.`);
 }
 export function admitReplay(s: ReplaySelection) {
-  if(s.kind!=="body" && s.kind!=="report") throw new Error("Select an explicit body or report format.");
+  if(s.kind!=="body" && s.kind!=="report" && s.kind!=="auto") throw new Error("Unsupported report/body format.");
   requireDocument(s.loaded,"existing report/body");
   requireDocument(s.config,"comparison configuration");
   requireDocument(s.reference,"reference catalogue");
@@ -67,6 +126,10 @@ export function replayReport(tw: TraceweaveWasmInstance, kind: ReplayKind, loade
     const actualDigest=validatedReplayDigest(tw,"body",bytes,"generated");
     const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
     const body=JSON.parse(text); // engine-validated generated canonical body only
-    return {kind,expectedDigest,actualDigest,reproduced:expectedDigest===actualDigest,status:body.status,rejection:body.rejection?.code,bytes,preview:text.slice(0,20000),truncated:text.length>20000};
+    const result:ReplayResult={kind,expectedDigest,actualDigest,reproduced:expectedDigest===actualDigest,status:body.status,rejection:body.rejection?.code,bytes,preview:text.slice(0,20000),truncated:text.length>20000};
+    // Engine-validated loaded document only; names which supplied file differs.
+    const inputChecks=checkReplayInputs(tw,kind,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(loaded)),{config,reference,candidate,suppression});
+    if(inputChecks)result.inputChecks=inputChecks;
+    return result;
   } finally {if(outputStarted)observation?.emit("output","end");tw.clearOutput();}
 }

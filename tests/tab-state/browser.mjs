@@ -275,7 +275,7 @@ try {
   await chooseFiles('#catalogue-reference', [reference]);
   await chooseFiles('#catalogue-candidate', [candidate]);
   await evaluate(`${button('Compare catalogue inputs')}.click()`);
-  await wait(`${panel}.innerText.includes('Report body ready.')`);
+  await wait(`${panel}.innerText.includes('Report ready. Inspect outcomes before using it.')`);
   const catalogueText = await panelText();
   await openTab('report-replay');
   await openTab('fingerprint');
@@ -286,7 +286,7 @@ try {
   await openTab('catalogue-compare');
   assert.equal(await panelText(), catalogueText, 'catalogue comparison panel unchanged after returning');
   for (const name of ['compare.json', 'reference.json', 'candidate.json']) assert(catalogueText.includes(name), `${name} still selected`);
-  await evaluate(`${button('Download canonical report body')}.click()`);
+  await evaluate(`${button('Download report')}.click()`);
   await waitDownload('comparison.body.json');
   assert.deepEqual(fs.readFileSync(path.join(downloads, 'comparison.body.json')), fs.readFileSync(expected), 'download after returning is the exact body');
   await shot('catalogue-after-return');
@@ -318,12 +318,12 @@ try {
   const stoppedText = await panelText();
   assert(stoppedText.includes('Stopped when you left this tab.'), stoppedText);
   assert(stoppedText.includes('Stopped because you left this tab before it finished.'));
-  assert(!stoppedText.includes('Report body ready.'));
+  assert(!stoppedText.includes('Report ready.'));
   assert.equal(await evaluate(`${button('Compare catalogue inputs')}.disabled`), false);
   await shot('catalogue-stopped');
   // Running it again works with the files still selected.
   await evaluate(`${button('Compare catalogue inputs')}.click()`);
-  await wait(`${panel}.innerText.includes('Report body ready.')`);
+  await wait(`${panel}.innerText.includes('Report ready. Inspect outcomes before using it.')`);
   counts.stopped++;
 
   assert.equal(exceptions.length, 0, `Runtime exceptions: ${JSON.stringify(exceptions)}`);

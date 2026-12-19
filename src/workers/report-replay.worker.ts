@@ -1,6 +1,6 @@
-import { workerObservation, loaderObserver } from "../lib/core-observation";
+import { workerObservation, loaderObserver, observeCall } from "../lib/core-observation";
 import type { CoreWorkerOptions } from "../lib/core-observation";
-import { admitReplay, REPORT_LIMIT, replayReport } from "../lib/report-replay";
+import { admitReplay, detectReplayKind, REPORT_LIMIT, replayReport } from "../lib/report-replay";
 import type { ReplayFiles } from "../lib/report-replay";
 import { CATALOGUE_LIMIT, CONFIG_LIMIT, readComparisonFile } from "../lib/catalogue-compare";
 import type { TraceweaveLoader } from "../lib/wasm";
@@ -22,7 +22,8 @@ context.onmessage=async({data})=>{
     const candidate=await readComparisonFile(data.candidate!,CATALOGUE_LIMIT,observation);
     const suppression=data.suppression?await readComparisonFile(data.suppression,CATALOGUE_LIMIT,observation):null;
     context.postMessage({phase:"Validating loaded report/body and recomputing comparison…"});
-    const result=replayReport(tw,data.kind,loaded,config,reference,candidate,suppression,observation);
+    const kind=data.kind==="auto"?observeCall(observation,"validate",()=>detectReplayKind(tw,loaded)):data.kind;
+    const result=replayReport(tw,kind,loaded,config,reference,candidate,suppression,observation);
     observation.emit("publication","start");
     context.postMessage({result,observationCoverage:observation.coverage},[result.bytes.buffer]);
   }catch(error){context.postMessage({observationCoverage:observation.coverage,error:error instanceof Error?error.message:"Replay failed; no output available."});}

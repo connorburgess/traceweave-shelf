@@ -7,17 +7,18 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
  let assertions=0;
  for(const [name,selectors,startLabel,downloadLabel]of[
   ['FingerprintTab',['fingerprint-files'],'Fingerprint files','Download catalogue'],
-  ['CatalogueCompareTab',['catalogue-reference','catalogue-comparisonConfig','catalogue-candidate'],'Compare catalogue inputs','Download canonical report body'],
+  ['CatalogueCompareTab',['catalogue-reference','catalogue-comparisonConfig','catalogue-candidate'],'Compare catalogue inputs','Download report'],
   ['ReportReplayTab',['replay-loaded','replay-config','replay-reference','replay-candidate'],'Replay comparison','Download recomputed body'],
  ]){
   if(only && name!==only)continue;
-  let slots=[],cursor=0,effects=[],dead=false,downloads=0;const workers=[];
+  let slots=[],cursor=0,effects=[],dead=false,downloads=0;const saved=[];let lastBlob=null;const workers=[];
   const React={useState(initial){const i=cursor++;slots[i]??={value:typeof initial==='function'?initial():initial};return[slots[i].value,v=>{assert(!dead,'state after unmount');slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>v!==old.deps[j]))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
   const clock={setTimeout:()=>1,clearTimeout(){},setInterval:()=>2,clearInterval(){}};
   const hook={exports:{},require:()=>React,...clock};vm.runInNewContext(compile('lib/use-core-job.ts'),hook);
   class FakeWorker{onmessage=null;onerror=null;terminated=0;constructor(){workers.push(this);}postMessage(){}terminate(){this.terminated++;}}
-  class FakeURL extends URL{static createObjectURL(){return 'blob:unit';}static revokeObjectURL(){}}
-  const context={exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:p==='./MatchingNote.cjs'?{MatchingNote:()=>null,DraftBadge:()=>null}:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob,TextEncoder,document:{createElement:()=>({click(){downloads++;}})},...clock};
+  class FakeURL extends URL{static createObjectURL(blob){lastBlob=blob;return 'blob:unit';}static revokeObjectURL(){}}
+  class FakeBlob{constructor(parts){this.bytes=parts[0];}}
+  const context={exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:p==='./MatchingNote.cjs'?{MatchingNote:()=>null,DraftBadge:()=>null}:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob:FakeBlob,TextEncoder,document:{createElement:()=>({click(){downloads++;saved.push({name:this.download,blob:lastBlob});}})},...clock};
   vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock-component.tsx')),context);
   const lease=new CoreJobLease();let tree;
   const render=()=>{cursor=0;tree=context.exports[name]({lease});const pending=effects;effects=[];pending.forEach(fn=>fn());};
@@ -29,6 +30,16 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
   render();for(const id of selectors){select(id);render();}
   button(startLabel).props.onClick();render();assert(lease.busy);assert.equal(workers.length,1);assert.equal(button(startLabel).props.disabled,true);assertions++;
   workers[0].onmessage({data:{result:value}});render();const staleDownload=button(downloadLabel).props.onClick;staleDownload();assert.equal(downloads,1);assertions++;
+  // Downloaded bytes are the engine bytes, unchanged; F2 names Fingerprint downloads after the files.
+  assert.deepEqual(saved[0].blob.bytes,value.bytes);
+  if(name==='FingerprintTab'){
+   assert.equal(saved[0].name,'x.go.go-tokens.catalogue.json');
+   button('Download exact configuration').props.onClick();assert.equal(saved[1].name,'x.go.go-tokens.config.json');
+   assert.deepEqual(saved[1].blob.bytes,new TextEncoder().encode(value.config));
+   assert.equal(context.exports.fingerprintDownloadBase(['note-a.txt'],'text-plain'),'note-a.txt.text-plain');
+   assert.equal(context.exports.fingerprintDownloadBase(['note-a.txt','note-b.txt','note-c.txt'],'text-plain'),'note-a.txt-and-2-more.text-plain');
+   downloads=1;saved.length=1;
+  }
   if(lifetime){
    staleDownload();assert.equal(downloads,2,'current completed download remains usable');assertions++;
    // Leaving the tab (the panel stays mounted, hidden) keeps a completed download; unmount revokes it.

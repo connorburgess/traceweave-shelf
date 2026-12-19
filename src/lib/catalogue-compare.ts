@@ -6,6 +6,8 @@ import { EXTENSIONS } from "./fingerprint";
 import { FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT, CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, requireDocument, checkDocument, sourceFrameBytes, checkCombined } from "./core-admission";
 export { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./core-admission";
 import type { SourceMetadata } from "./fingerprint";
+import { summarizeReportBody, rejectionOf } from "./report-summary";
+import type { ReportSummary } from "./report-summary";
 
 export interface CompareSelection {
   mode: "catalogues" | "sources";
@@ -20,9 +22,31 @@ export interface CompareFiles extends Omit<CompareSelection, "reference" | "cand
 }
 export interface CatalogueComparisonResult {
   bytes: Uint8Array; bodySha256: string; preview: string; truncated: boolean;
-  status: string; rejection?: string; pairCount: number;
+  status: string; rejection?: string; rejectionSide?: string; pairCount: number;
+  /** Display-only reading of the body; numbers copied as the engine gave them. */
+  summary?: ReportSummary;
   candidateCatalogue?: Uint8Array;
 }
+/** Comparison configurations Shelf ships, by catalogue profile id (the engine's profile name). */
+export const SHIPPED_COMPARISON_CONFIGS: Readonly<Record<string, string>> = {
+  "go-tokens": "/testing-fixtures/config/comparison-config.json",
+};
+export type CatalogueProfile =
+  | { state: "none" }
+  | { state: "unknown" }
+  | { state: "known"; id: string; label: string; shippedConfig: string | null };
+const PROFILE_TAIL = /"profile":\{"configSha256":"[0-9a-f]{64}","id":"([a-z0-9][a-z0-9.-]{0,63})","version":"[^"\\]{1,64}"\}\}\s*$/;
+/**
+ * UI hint only: read the catalogue's profile from its canonical tail (keys are sorted,
+ * so "profile" is the last member). Anything else is "unknown"; the engine still decides.
+ */
+export function catalogueProfileFromTail(tail: string): CatalogueProfile {
+  const id = PROFILE_TAIL.exec(tail)?.[1];
+  if (!id) return { state: "unknown" };
+  const spec = Object.values(COMPARE_PROFILES).find(p => p.wasmProfile === id);
+  return { state: "known", id, label: spec?.label ?? id, shippedConfig: Object.prototype.hasOwnProperty.call(SHIPPED_COMPARISON_CONFIGS, id) ? SHIPPED_COMPARISON_CONFIGS[id] : null };
+}
+export const PROFILE_TAIL_BYTES = 512;
 export function admitCandidateSourceMetadata(sources: SourceMetadata[]) {
   if (!sources.length || sources.length > FILE_LIMIT) throw new Error(`Select 1–${FILE_LIMIT} candidate source files.`);
   const seen = new Set<string>();
@@ -92,7 +116,10 @@ export function compareCatalogues(tw: TraceweaveWasmInstance, config: Uint8Array
     if (!tw.validate("body", bytes).ok) throw new Error("Engine returned an invalid report body; no download offered.");
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const body = JSON.parse(text);
-    return { bytes, bodySha256: tw.sha256Hex(bytes), status: body.status, rejection: body.rejection?.code, pairCount: body.pairs?.length ?? 0, preview: text.slice(0, 20000), truncated: text.length > 20000 };
+    const rejection = rejectionOf(body);
+    const result: CatalogueComparisonResult = { bytes, bodySha256: tw.sha256Hex(bytes), status: body.status, rejection: body.rejection?.code, pairCount: body.pairs?.length ?? 0, preview: text.slice(0, 20000), truncated: text.length > 20000, summary: summarizeReportBody(body) };
+    if (rejection?.side) result.rejectionSide = rejection.side;
+    return result;
   } finally { if(outputStarted)observation?.emit("output","end"); tw.clearOutput(); }
 }
 export function candidateFromSources(tw: TraceweaveWasmInstance, config: Uint8Array, sources: Array<{ name: string; bytes: Uint8Array }>, observation?: CoreObservation) {

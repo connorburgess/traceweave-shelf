@@ -13,6 +13,7 @@
     "test:fingerprint": "node tests/fingerprint/check.mjs",
     "test:catalogue-compare": "node tests/catalogue-compare/check.mjs",
     "test:report-replay": "node tests/report-replay/check.mjs",
+    "test:catalogue-summary": "node tests/catalogue-summary/check.mjs",
     "test:testing-page": "node tests/testing-page/check.mjs",
     "test:testing-operations": "node tests/testing-page/operations.mjs",
     "test:web6-core": "node tests/web6-core/check.mjs",

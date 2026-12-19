@@ -19,6 +19,8 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   const currentResult=useRef<FingerprintOutput|null>(null);
   function setResult(value:FingerprintOutput|null){currentResult.current=value;setResultState(value);}
   const input = useRef<HTMLInputElement>(null);
+  // F2: name downloads after the files that were fingerprinted, captured when the run starts.
+  const runName = useRef("");
 
   function select(next: File[]) {
     if (running) return;
@@ -44,6 +46,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
     setError("");setResult(null);
     try {
       admitSources(files,profile);
+      runName.current=fingerprintDownloadBase(files.map(f=>f.name),profile);
       setStatus("Starting fingerprint worker…");
       run<FingerprintOutput>(()=>new Worker(new URL("../workers/fingerprint.worker.ts",import.meta.url),{type:"module"}),{profile,files:[...files]},value=>{
         setResult(value);setStatus("Catalogue ready. Review every entry outcome before downloading.");
@@ -100,8 +103,8 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
         <p>Download the catalogue to compare it later. The configuration file records how the fingerprints were made
           (the extraction configuration); it is not the comparison configuration that Catalogue comparison also asks for.
           Review a catalogue before sharing it.</p>
-        <button type="button" className="btn" onClick={() => download(result, `${profile}.catalogue.json`)}>Download catalogue</button>{" "}
-        <button type="button" className="btn" onClick={() => download(result, `${profile}.config.json`, true)}>Download exact configuration</button>
+        <button type="button" className="btn" onClick={() => download(result, `${runName.current}.catalogue.json`)}>Download catalogue</button>{" "}
+        <button type="button" className="btn" onClick={() => download(result, `${runName.current}.config.json`, true)}>Download exact configuration</button>
         <details className="verification-details" style={{ marginTop: "1rem" }}>
           <summary>Technical details</summary>
           <p className="mono" style={{ overflowWrap: "anywhere" }}>Catalogue SHA-256: {result.catalogueSha256}<br />Configuration SHA-256: {result.configSha256}</p>
@@ -110,4 +113,10 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
     </div>
     <MatchingNote docsHref="https://github.com/connorburgess/traceweave-shelf/blob/main/docs/fingerprint-flow.md" docsLabel="Fingerprint docs on GitHub" />
   </section>;
+}
+
+/** F2: `<first file>.<profile>` for one file, `<first file>-and-<n>-more.<profile>` for several. */
+export function fingerprintDownloadBase(names: string[], profile: string): string {
+  const first = names[0] ?? "fingerprint";
+  return `${names.length > 1 ? `${first}-and-${names.length - 1}-more` : first}.${profile}`;
 }

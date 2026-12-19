@@ -14,7 +14,7 @@ function test(group,name,fn){fn();counts[group]++;}
 function compile(file){return ts.transpileModule(fs.readFileSync(path.join(root,'src',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText.replace(/require\("(\.\.?\/[^".]+)"\)/g,'require("$1.cjs")');}
 try {
  fs.mkdirSync(path.join(tmp,'lib'));
- for(const name of ['core-admission','core-observation','core-job','fingerprint','catalogue-compare','report-replay','wasm'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
+ for(const name of ['core-admission','core-observation','core-job','fingerprint','report-summary','catalogue-compare','report-replay','wasm'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
  const {CoreJobLease}=load(path.join(tmp,'lib/core-job.cjs')),obs=load(path.join(tmp,'lib/core-observation.cjs')),limits=load(path.join(tmp,'lib/core-admission.cjs')),fp=load(path.join(tmp,'lib/fingerprint.cjs')),cc=load(path.join(tmp,'lib/catalogue-compare.cjs')),vr=load(path.join(tmp,'lib/report-replay.cjs')),profiles=load(path.join(tmp,'lib/wasm.cjs'));
  const f=(name,size)=>({name,size}),validC={mode:'catalogues',reference:f('r',1),candidate:f('c',1),comparisonConfig:f('k',1),extractionConfig:null,sources:[]},validV={kind:'body',loaded:f('l',1),config:f('k',1),reference:f('r',1),candidate:f('c',1),suppression:null};
  test('admission','exact frame bytes',()=>assert.equal(limits.sourceFrameBytes([f('a.go',10),f('b.go',20)]),4+16+8+30));

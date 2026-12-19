@@ -22,6 +22,12 @@ fs.writeFileSync(extraction,configs.getExtractionConfigJson('go-tokens'));fs.wri
 oracle.buildCatalogue(extraction,[['case.go',source]],reference);
 oracle.buildCatalogue(extraction,[['case.go',source]],candidate);
 const expected=path.join(tmp,'expected.body.json');oracle.compareBody(comparison,reference,candidate,expected);
+// Made-up text for the K1 "not available yet" path and the K2 mode-mismatch hint.
+const textSource=path.join(tmp,'note-a.txt');fs.writeFileSync(textSource,'The made-up lighthouse keeper logged every passing ship in a careful pencil hand each evening.\n');
+const textExtraction=path.join(tmp,'text-extract.json'),textCatalogue=path.join(tmp,'text.catalogue.json');fs.writeFileSync(textExtraction,configs.getExtractionConfigJson('text-plain'));
+oracle.buildCatalogue(textExtraction,[['note-a.txt',textSource]],textCatalogue);
+const textOracle=path.join(tmp,'text-mode-mismatch.body.json');oracle.compareBody(comparison,textCatalogue,textCatalogue,textOracle);
+assert.equal(JSON.parse(fs.readFileSync(textOracle)).rejection.code,'mode-mismatch');
 const requests=[];
 let failWasm=false;
 let holdWasm=false; const held=[];
@@ -75,24 +81,51 @@ try {
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Catalogue comparison').focus()`);await key('Enter');
  await wait(`!!document.querySelector('#catalogue-reference')`);
  const select=async(selector,files)=>{const doc=await call('DOM.getDocument');const node=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector});await call('DOM.setFileInputFiles',{nodeId:node.nodeId,files});};
- await select('#catalogue-comparisonConfig',[comparison]);await select('#catalogue-reference',[reference]);await select('#catalogue-candidate',[candidate]);
+ // K1: no comparison configuration is uploaded; the Go reference catalogue selects Shelf's shipped one.
+ assert.equal(await evaluate(`document.querySelector('#catalogue-comparisonConfig').closest('details').open`),false);
+ await select('#catalogue-reference',[reference]);await select('#catalogue-candidate',[candidate]);
+ await wait(`document.body.innerText.includes('Using Shelf’s comparison configuration for Go (go-tokens), picked from the reference catalogue.')`);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').focus()`);await key('Enter');
- await wait(`document.body.innerText.includes('Report body ready.')`);
- await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Download canonical report body').focus()`);await key('Enter');
+ await wait(`document.body.innerText.includes('Report ready.')`);
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Download report').focus()`);await key('Enter');
  await waitDownload('comparison.body.json');assert.deepEqual(fs.readFileSync(download+'/comparison.body.json'),fs.readFileSync(expected));
+ // K3: the per-pair table shows the engine's own numbers; the JSON stays under Technical details.
+ const shownRows=await evaluate(`Array.from(document.querySelectorAll('table.ledger-table tbody tr')).map(r=>Array.from(r.children).map(c=>c.textContent))`);
+ const engineBody=JSON.parse(fs.readFileSync(expected)),wantRows=[];
+ for(const pair of engineBody.pairs)Object.entries(pair.modes).forEach(([mode,m],j)=>wantRows.push([...(j===0?[`${pair.candidate.id} ↔ ${pair.reference.id}`]:[]),mode,m.outcome.code,`${m.containment.candidateInReference.numerator} of ${m.containment.candidateInReference.denominator}`,String(m.regionCounts.reportable)]));
+ assert.equal(shownRows.length,wantRows.length);
+ shownRows.forEach((row,i)=>{const want=wantRows[i];assert.equal(row.length,want.length);for(let c=0;c<want.length;c++){if(c===want.length-3)assert(row[c].endsWith(`(${want[c]})`),row[c]);else assert.equal(row[c],want[c]);}});
+ assert.equal(await evaluate(`document.querySelector('pre').closest('details').open`),false);
+ assert.deepEqual(JSON.parse(await evaluate(`document.querySelector('pre').textContent`)),engineBody);
+ assert(await evaluate(`document.body.innerText.includes('To re-check this report later in Replay report, keep the report, the comparison configuration, the reference catalogue and the candidate catalogue.')`));
+ // K1: a profile without a shipped configuration is explained before any run; no worker starts.
+ await evaluate(`(()=>{window.__k1Probe={workers:0};const W=window.Worker;window.Worker=class extends W{constructor(...args){super(...args);window.__k1Probe.workers++;}};})()`);
+ await select('#catalogue-reference',[textCatalogue]);await select('#catalogue-candidate',[textCatalogue]);
+ await wait(`document.body.innerText.includes('Comparison for Plain Text (text-plain) catalogues isn’t available in Shelf yet.')`);
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);
+ await wait(`document.querySelector('[role="alert"]')?.textContent.includes('isn’t available in Shelf yet')`);
+ assert.equal(await evaluate(`window.__k1Probe.workers`),0);
+ // K2: with the Go configuration forced under Advanced, the engine says mode-mismatch, and the hint is the one for that code.
+ await select('#catalogue-comparisonConfig',[comparison]);
+ await wait(`document.body.innerText.includes('Using your comparison configuration: compare.json.')`);
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);
+ await wait(`document.body.innerText.includes('Engine rejected the comparison.')`);
+ const rejectedText=await evaluate(`document.querySelector('h2 + p').parentElement.innerText`);
+ assert.match(rejectedText,/modes do not match the fingerprint channels/);assert.match(rejectedText,/Reason code from the engine: mode-mismatch/);
+ assert.doesNotMatch(rejectedText,/exact configuration/);
  const cataloguePathSha=createHash('sha256').update(fs.readFileSync(expected)).digest('hex');
  // Change path explicitly. Selection injection stands in for native OS choosers, not keyboard acceptance.
  await evaluate(`(()=>{const s=document.querySelector('#catalogue-path');s.value='sources';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
  await wait(`!!document.querySelector('#catalogue-sources')`);
  await select('#catalogue-comparisonConfig',[comparison]);await select('#catalogue-reference',[reference]);await select('#catalogue-extractionConfig',[extraction]);await select('#catalogue-sources',[source]);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').focus()`);await key('Enter');
- await wait(`document.body.innerText.includes('Report body ready.')`);
+ await wait(`document.body.innerText.includes('Report ready.')`);
  assert((await evaluate(`document.querySelector('pre').textContent`)).includes(cataloguePathSha)===false); // digest is outside canonical body
  // Download completion must correspond to this new click, not an earlier completed download event.
  events.splice(0,events.length);fs.unlinkSync(download+'/comparison.body.json');
- await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Download canonical report body').focus()`);await key('Enter');await waitDownload('comparison.body.json');
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Download report').focus()`);await key('Enter');await waitDownload('comparison.body.json');
  assert.deepEqual(fs.readFileSync(download+'/comparison.body.json'),fs.readFileSync(expected));
- await key('Tab');assert.equal(await evaluate('document.activeElement.textContent'),'Download built candidate catalogue');await key('Enter');await waitDownload('candidate.catalogue.json');
+ await key('Tab');assert.equal(await evaluate('document.activeElement.textContent'),'Download candidate fingerprint file (needed to re-check this report)');await key('Enter');await waitDownload('candidate.catalogue.json');
  assert.deepEqual(fs.readFileSync(download+'/candidate.catalogue.json'),fs.readFileSync(candidate));
  // Apply FP-1 discipline to this separate candidate-source selector before any new worker.
  await evaluate(`(()=>{window.__compareProbe={workers:0,reads:0};const W=window.Worker;window.Worker=class extends W{constructor(...args){super(...args);window.__compareProbe.workers++;}};const slice=File.prototype.slice;File.prototype.slice=function(...args){window.__compareProbe.reads++;return slice.apply(this,args);};})()`);
@@ -101,12 +134,12 @@ try {
   const file=path.join(tmp,name);fs.writeFileSync(file,fs.readFileSync(source));
   await select('#catalogue-sources',[file]);await wait(`document.body.innerText.includes('Rename incompatible files')`);
   assert.deepEqual(await evaluate(`({...window.__compareProbe})`),{workers:0,reads:0});
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download canonical report body')`),false);
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download report')`),false);
  }
  await select('#catalogue-sources',[source]);await wait(`!document.querySelector('[role="alert"]')`);
  const bad=path.join(tmp,'bad.json');fs.writeFileSync(bad,'{"__proto__":{"x":"<img src=x onerror=alert(1)>"}}');
  await select('#catalogue-reference',[bad]);
- assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download canonical report body')`),false);
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download report')`),false);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);
  await wait(`document.body.innerText.includes('Engine rejected the comparison.')`);
  assert.equal(await evaluate(`document.querySelector('pre').querySelectorAll('img,script').length`),0);
@@ -116,16 +149,16 @@ try {
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);
  for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Cancel catalogue comparison').focus()`);await key('Enter');
- await wait(`document.body.innerText.includes('Cancelled. No report body')`);
- assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download canonical report body')`),false);
+ await wait(`document.body.innerText.includes('Cancelled. No report is available')`);
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download report')`),false);
  holdWasm=false;for(const res of held)if(!res.destroyed)res.end(fs.readFileSync(path.join(root,'out/wasm/tw_wasm.wasm')));
  failWasm=true;
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);await wait(`!!document.querySelector('[role="alert"]')`);
  failWasm=false;
- await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);await wait(`document.body.innerText.includes('Report body ready.')`);
+ await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);await wait(`document.body.innerText.includes('Report ready.')`);
  const large=path.join(tmp,'large.json');fs.writeFileSync(large,Buffer.alloc(4194305));await select('#catalogue-reference',[large]);
  await wait(`document.body.innerText.includes('refused before reading')`);
- assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download canonical report body')`),false);
- const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bothPathsDownloadByteEqual:true,candidateDownloadByteEqual:true,bodySha256:cataloguePathSha,untrustedInputRejected:true,invalidSourceIdsEarlyRefused:invalidIds.length,noHtmlElementsInPreview:true,staleDownloadInvalidated:true,oversizeRefused:true,assetLoadCancelled:true,assetFailureAndRetry:true,keyboard:['Enter navigation','Enter Start both paths','Enter body download both paths','Tab+Enter candidate download','Enter Cancel'],limitations:['CDP selection substitutes for OS chooser','No physical device/AT/full keyboard acceptance','Controlled asset delay, not core-phase/timing evidence','Loopback correctness, not network-denial proof'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download report')`),false);
+ const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bothPathsDownloadByteEqual:true,shippedGoConfigAutoSelected:true,textPlainUnavailableBeforeRun:true,modeMismatchHint:true,summaryEqualsEngineJson:true,candidateDownloadByteEqual:true,bodySha256:cataloguePathSha,untrustedInputRejected:true,invalidSourceIdsEarlyRefused:invalidIds.length,noHtmlElementsInPreview:true,staleDownloadInvalidated:true,oversizeRefused:true,assetLoadCancelled:true,assetFailureAndRetry:true,keyboard:['Enter navigation','Enter Start both paths','Enter body download both paths','Tab+Enter candidate download','Enter Cancel'],limitations:['CDP selection substitutes for OS chooser','No physical device/AT/full keyboard acceptance','Controlled asset delay, not core-phase/timing evidence','Loopback correctness, not network-denial proof'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
  assert.equal(report.exceptions.length,0);retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}
