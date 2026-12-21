@@ -41,6 +41,9 @@ bundle, signature, key or limit wording changes.
 - The specimen tiles on the empty Shelf are illustrations (no frame or button look). Register
   asks for the kind of work; the tiles do not pre-select it.
 - Step 2, "Back up your key", is greyed out until this browser holds a key.
+- Keys & Backup shows key creation and backup times in your local time zone. Hover over a
+  time to see the UTC timestamp. The backup filename uses the local date of export.
+  Shelf leaves unrecognized timestamps as supplied. The backup retains its original timestamps.
 - After a restore from a backup file, Keys & Backup says "Restored from a backup exported
   <time>. No cards added since." instead of "No backup exported from this browser yet." Once a
   non-sample card is added that the restored backup did not hold, it says how many are not in
@@ -50,8 +53,8 @@ bundle, signature, key or limit wording changes.
 ## Tests
 
 - `node tests/shelf-cards/check.mjs` (CI: checks): download name and bytes, local and claimed
-  dates in a zone behind UTC, sort order, backup wording after a restore, card status lines
-  and action order, and the first-run backup step. Renders components with
+  dates behind UTC, backup dates on both sides of UTC, sort order, backup wording after
+  a restore, card status lines and action order, and the first-run backup step. Renders with
   `react-dom/server`.
 - `node tests/shelf-cards/browser.mjs` (CI: browser): the same flows in headless Chrome on the
   static export, with made-up titles and dates: menu keyboard, Details placement and facts,

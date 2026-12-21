@@ -152,6 +152,24 @@ try {
   assert(await evaluate(`document.querySelector('.first-steps').textContent.includes('After your first registration.')`));
   assert.equal(await evaluate(`document.querySelectorAll('.specimen-strip button, .specimen-strip a, .specimen-strip [tabindex]').length`), 0);
   await shot('first-run-no-key');
+
+  // K-1. Download an empty backup before creating any sample keys. Midnight in Bangkok
+  // is still the previous day in UTC. Reload to discard the fixed clock and export status.
+  await call('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Bangkok' });
+  await click(keysButton);
+  await wait(`!!document.querySelector('[role="dialog"]')`);
+  await evaluate(`window.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : ['2027-12-31T17:00:00Z'])); }
+  }; true`);
+  await click(button('Export JSON backup'));
+  const emptyBackup = JSON.parse(await waitFile('traceweave-shelf-backup-2028-01-01.json'));
+  assert.equal(emptyBackup.exportedAt, '2027-12-31T17:00:00Z');
+  assert.deepEqual(emptyBackup.keys, []);
+  counts.download++;
+  await evaluate('localStorage.clear()');
+  await call('Emulation.setTimezoneOverride', { timezoneId: '' });
+  await load(origin + '/');
+
   await click(`Array.from(document.querySelectorAll('.landing button')).find(b => b.textContent.includes('explore sample cards'))`);
   await wait(`document.querySelectorAll('.cards-grid article').length === 4`);
   await click(button('Clear sample cards'));
@@ -330,6 +348,18 @@ try {
   assert.equal(JSON.parse(await stored()).some((c) => c.id === third.id), false);
   counts.undo++;
 
+  const restoredTime = '2026-12-01T10:00:00Z';
+  const checkRestored = async (suffix) => {
+    const time = `document.querySelector('[role="dialog"] time[datetime="${restoredTime}"]')`;
+    await wait(`${time}?.parentElement.textContent.endsWith(${JSON.stringify(suffix)})`);
+    const expected = await evaluate(`new Date('${restoredTime}').toLocaleString(undefined, {
+      day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    })`);
+    assert(await evaluate(`${time}.checkVisibility({ opacityProperty: true, visibilityProperty: true })`));
+    assert.equal(await evaluate(`${time}.title`), restoredTime);
+    assert.equal(await evaluate(`${time}.parentElement.innerText`), `Restored from a backup exported ${expected}${suffix}`);
+  };
+
   // S10. After a restore the drawer does not say "No backup exported" until a card is added.
   const backup = await evaluate(`JSON.stringify({ backupVersion: 'traceweave-shelf-backup-v1', exportedAt: '2026-12-01T10:00:00Z', keys: JSON.parse(localStorage.getItem('tw_shelf_keys_v1')), cards: JSON.parse(${JSON.stringify(fullBefore)}), trustedKeys: [], compromiseLookbackDays: 30 })`);
   fs.writeFileSync(path.join(tmp, 'made-up-backup.json'), backup);
@@ -339,7 +369,7 @@ try {
   const { root } = await call('DOM.getDocument', { depth: -1, pierce: true });
   const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '[role="dialog"] input[type=file]' });
   await call('DOM.setFileInputFiles', { nodeId, files: [path.join(tmp, 'made-up-backup.json')] });
-  await wait(`document.querySelector('[role="dialog"]').innerText.includes('Restored from a backup exported 2026-12-01T10:00:00Z. No cards added since.')`);
+  await checkRestored('. No cards added since.');
   assert(!(await evaluate(`document.querySelector('[role="dialog"]').innerText`)).includes('No backup exported'));
   await shot('desktop-restored');
   await key('Escape');
@@ -353,7 +383,7 @@ try {
   await load(origin + '/');
   await click(keysButton);
   await wait(`!!document.querySelector('[role="dialog"]')`);
-  await wait(`document.querySelector('[role="dialog"]').innerText.includes('Restored from a backup exported 2026-12-01T10:00:00Z. 1 card added since is not in a backup yet.')`);
+  await checkRestored('. 1 card added since is not in a backup yet.');
   await key('Escape');
   await wait(`!document.querySelector('[role="dialog"]')`);
   counts.restore++;

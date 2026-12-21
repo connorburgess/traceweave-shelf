@@ -7,6 +7,26 @@ import type { ShelfCard } from "./types";
 
 const SHORT_DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
 
+/** Keys and backups represent instants. Leave unrecognized imported values as supplied. */
+export function formatShelfTime(iso: string, locale?: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.test(iso)) return null;
+  const instant = new Date(iso);
+  if (!Number.isFinite(instant.getTime())) return null;
+  // Date can normalize a nonexistent day into the next month.
+  const day = iso.slice(0, 10);
+  if (new Date(day).toISOString().slice(0, 10) !== day) return null;
+  return instant.toLocaleString(locale, { ...SHORT_DATE, hour: "2-digit", minute: "2-digit" });
+}
+
+/** Local calendar day of the generated backup, independent of the display locale. */
+export function localBackupDateStamp(exportedAt: string): string {
+  const date = new Date(exportedAt);
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return [year, month, day].join("-");
+}
+
 /** A stored ISO time as a date in this browser's time zone and locale, e.g. "16 Dec 2026". */
 export function formatLocalDate(iso: string | undefined, locale?: string): string | null {
   if (!iso) return null;
@@ -111,19 +131,22 @@ export function cardsAddedSinceRestore(cards: ShelfCard[], marker: RestoredBacku
  * are added after it, the line says how many a backup does not hold yet. An export made
  * after the restore replaces both.
  */
-export function backupStatusText(
+export function backupStatus(
   lastBackupAt: string | null,
   restoredBackup: RestoredBackupMarker | null,
   cards: ShelfCard[],
-): string {
+): { prefix: string; timestamp: string | null; suffix: string } {
   const exportedSinceRestore =
     lastBackupAt && (!restoredBackup || Date.parse(lastBackupAt) >= Date.parse(restoredBackup.restoredAt));
-  if (lastBackupAt && exportedSinceRestore) return `Last backup exported: ${lastBackupAt}`;
+  if (lastBackupAt && exportedSinceRestore) {
+    return { prefix: "Last backup exported: ", timestamp: lastBackupAt, suffix: "" };
+  }
   if (restoredBackup) {
     const added = cardsAddedSinceRestore(cards, restoredBackup);
-    const from = `Restored from a backup exported ${restoredBackup.backupExportedAt}`;
-    if (added === 0) return `${from}. No cards added since.`;
-    return `${from}. ${added === 1 ? "1 card added since is" : `${added} cards added since are`} not in a backup yet.`;
+    const suffix = added === 0
+      ? ". No cards added since."
+      : `. ${added === 1 ? "1 card added since is" : `${added} cards added since are`} not in a backup yet.`;
+    return { prefix: "Restored from a backup exported ", timestamp: restoredBackup.backupExportedAt, suffix };
   }
-  return "No backup exported from this browser yet.";
+  return { prefix: "No backup exported from this browser yet.", timestamp: null, suffix: "" };
 }

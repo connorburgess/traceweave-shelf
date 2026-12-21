@@ -7,7 +7,12 @@ import {
   checkFileSizeBeforeRead,
   utf8ByteLength,
 } from "@/lib/input-limits";
-import { backupStatusText, type RestoredBackupMarker } from "@/lib/card-display";
+import {
+  backupStatus,
+  formatShelfTime,
+  localBackupDateStamp,
+  type RestoredBackupMarker,
+} from "@/lib/card-display";
 import { exportBackupPayload, parseBackupPayload } from "@/lib/storage";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { CloseIcon, CopyIcon, DownloadIcon } from "./Icons";
@@ -30,6 +35,14 @@ function formatMegabytes(bytes: number): string {
   return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
 }
 
+function ShelfTime({ iso }: { iso: string }) {
+  if (typeof iso !== "string") return <>Unknown time</>;
+  const local = formatShelfTime(iso);
+  if (!local) return <span style={{ overflowWrap: "anywhere" }}>{iso}</span>;
+  const utc = iso.endsWith("Z") ? iso : new Date(iso).toISOString();
+  return <time dateTime={iso} title={utc} aria-description={utc}>{local}</time>;
+}
+
 interface KeysBackupDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -40,7 +53,7 @@ interface KeysBackupDrawerProps {
   trustedKeys: string[];
   lookbackDays: number;
   lastBackupAt: string | null;
-  /** The last restore from a backup file here, if any (see backupStatusText in card-display). */
+  /** The last restore from a backup file here, if any (see backupStatus in card-display). */
   restoredBackup?: RestoredBackupMarker | null;
   onGenerateNewKey: () => Promise<void>;
   onAddTrustedKey: (sha256: string) => void;
@@ -133,6 +146,8 @@ export function KeysBackupDrawer({
 
   if (!open) return null;
 
+  const status = backupStatus(lastBackupAt, restoredBackup, cards);
+
   const handleExportBackup = () => {
     setImportError(null);
     const payload = exportBackupPayload(keys, cards, trustedKeys, lookbackDays);
@@ -140,7 +155,7 @@ export function KeysBackupDrawer({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    const dateStamp = payload.exportedAt.slice(0, 10);
+    const dateStamp = localBackupDateStamp(payload.exportedAt);
     a.download = `traceweave-shelf-backup-${dateStamp}.json`;
     a.click();
     URL.revokeObjectURL(url);
@@ -263,7 +278,9 @@ export function KeysBackupDrawer({
             Export a backup to keep a separate copy or move to another device.
           </p>
           <div className="mono" style={{ fontSize: "0.75rem", color: "var(--tw-text-muted)" }}>
-            {backupStatusText(lastBackupAt, restoredBackup, cards)}
+            {status.prefix}
+            {status.timestamp && <ShelfTime iso={status.timestamp} />}
+            {status.suffix}
           </div>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             <button type="button" className="btn btn-primary btn-sm" onClick={handleExportBackup}>
@@ -381,7 +398,7 @@ export function KeysBackupDrawer({
                   className="mono"
                   style={{ fontSize: "0.73rem", color: "var(--tw-text-muted)", marginTop: "0.35rem" }}
                 >
-                  keyid: {k.keyid} · created {k.createdAt}
+                  keyid: {k.keyid} · created <ShelfTime iso={k.createdAt} />
                 </div>
                 <div
                   className="mono"
