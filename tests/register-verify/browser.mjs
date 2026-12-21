@@ -54,7 +54,21 @@ try{
   await press('Download record');for(let i=0;i<100&&!fs.existsSync(download+'/'+card.subjectName+'.'+card.twRef.slice(0,12)+'.bundle.json');i++)await delay(100);assert.equal(fs.readFileSync(download+'/'+card.subjectName+'.'+card.twRef.slice(0,12)+'.bundle.json','utf8'),JSON.stringify(card.bundle,null,2));await limitsOnce('register-after-sign');
   // The success area's back-up prompt replaces the one-time key notice; its button opens Keys & Backup.
   assert(!await evaluate(`!!document.querySelector('.key-notice')`),'key notice hidden while the back-up prompt shows');
-  await press('Back up your key');await wait(`!!document.querySelector('[role="dialog"]')`);await evaluate(`document.querySelector('[aria-label="Close drawer"]').click()`);await wait(`!document.querySelector('[role="dialog"]')`);
+  await press('Back up your key');await wait(`!!document.querySelector('[role="dialog"]')`);
+  const warning = 'Exported JSON backups include your signing private keys without encryption. ' +
+    'Pasted and sample artifact text retained on cards is also included.';
+  const visibleWarning = await evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll('[role="dialog"] button'))
+      .find(b => b.textContent.trim() === 'Export JSON backup');
+    const note = button.parentElement.previousElementSibling;
+    if (!note?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+    return note.innerText;
+  })()`);
+  assert.equal(visibleWarning, warning, 'Show the disclosure immediately above the backup actions');
+  const { nodes } = await call('Accessibility.getFullAXTree');
+  const exportButton = nodes.find(n => n.role?.value === 'button' && n.name?.value === 'Export JSON backup');
+  assert.equal(exportButton?.description?.value, warning, 'Describe the export button with the visible disclosure');
+  await evaluate(`document.querySelector('[aria-label="Close drawer"]').click()`);await wait(`!document.querySelector('[role="dialog"]')`);
   // View on Shelf switches tabs; the notice returns there because no backup exists yet.
   await press('View on Shelf');await wait(`document.querySelector('#tab-shelf').getAttribute('aria-selected')==='true'`);assert(await evaluate(`!!document.querySelector('.key-notice')`),'key notice back on the Shelf tab');
   await press('Verify');await wait(`document.body.innerText.includes('Signature valid; original file not checked')`);

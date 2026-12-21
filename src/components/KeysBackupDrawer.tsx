@@ -258,15 +258,32 @@ export function KeysBackupDrawer({
           </div>
           <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--tw-text-muted)" }}>
             Your signing keys and cards are stored in this browser; this application creates no server copy.
-            Exported JSON backups include your signing private keys without encryption.
-            Pasted and sample artifact text retained on cards is also included.
             Export a backup to keep a separate copy or move to another device.
           </p>
           <div className="mono" style={{ fontSize: "0.75rem", color: "var(--tw-text-muted)" }}>
             {backupStatusText(lastBackupAt, restoredBackup, cards)}
           </div>
+          <p
+            id="backup-export-warning"
+            className="panel-muted"
+            style={{
+              margin: 0,
+              padding: "0.75rem",
+              borderInlineStart: "3px solid currentColor",
+              color: "var(--tw-text)",
+              fontSize: "0.86rem",
+            }}
+          >
+            <strong>Exported JSON backups include your signing private keys without encryption.</strong>{" "}
+            Pasted and sample artifact text retained on cards is also included.
+          </p>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleExportBackup}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              aria-describedby="backup-export-warning"
+              onClick={handleExportBackup}
+            >
               <DownloadIcon size={13} />
               Export JSON backup
             </button>
