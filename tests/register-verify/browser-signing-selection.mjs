@@ -39,6 +39,16 @@ try{
  const cards=()=>evaluate(`JSON.parse(localStorage.getItem('tw_shelf_cards_v1')||'[]')`);
  await evaluate(`(()=>{window.originalSign=crypto.subtle.sign.bind(crypto.subtle);crypto.subtle.sign=(...args)=>new Promise((resolve,reject)=>{window.releaseSign=()=>window.originalSign(...args).then(resolve,reject)});})()`);
  await press('Sign & save to Shelf');await wait(`typeof window.releaseSign==='function'`);const beforeSuccess=await selection();await choose('input[type=file]',tmp+'/different.png');await delay(150);assert.deepEqual(await selection(),beforeSuccess);assert.equal(await evaluate(`document.querySelector('input[type=file]').value`),'');await drag(tmp+'/different.png');const duringSuccess=await selection();assert.deepEqual(duringSuccess,beforeSuccess);assert.equal(duringSuccess.disabled,true);assert.equal(duringSuccess.dropDisabled,'true');await shot('pending-sign-drop-refused');
+ // A pending registration will still save a card. Do not let restore replace its input.
+ const emptyBackup=path.join(tmp,'empty-backup.json');
+ fs.writeFileSync(emptyBackup,JSON.stringify({backupVersion:'traceweave-shelf-backup-v1',exportedAt:'2026-12-01T10:00:00Z',keys:[],cards:[]}));
+ await press('Keys & Backup');
+ await wait(`!!document.querySelector('[role="dialog"] input[type=file]')`);
+ await choose('[role="dialog"] input[type=file]',emptyBackup);
+ await wait(`Array.from(document.querySelectorAll('#backup-import-preview button')).some(b=>b.textContent.trim()==='Replace Shelf data'&&b.disabled)`);
+ assert.equal((await cards()).length,0);
+ await press('Close');
+ await wait(`!document.querySelector('[role="dialog"]')`);
  await evaluate(`window.releaseSign();crypto.subtle.sign=window.originalSign;true`);await wait(`document.body.textContent.includes('Saved to your Shelf')`);
  const first=(await cards())[0],payload=JSON.parse(Buffer.from(first.bundle.envelope.payload,'base64'));assert.equal(first.subjectName,'valid.png');assert.equal(first.artifactBytes,artifact.length);assert.equal(first.artifactSha256,createHash('sha256').update(artifact).digest('hex'));assert.equal(payload.subject[0].digest.sha256,first.artifactSha256);assert.equal((await selection()).label,'valid.png');
  await press('Download record');for(let i=0;i<100&&!fs.existsSync(download+'/'+first.subjectName+'.'+first.twRef.slice(0,12)+'.bundle.json');i++)await delay(100);assert.equal(fs.readFileSync(download+'/'+first.subjectName+'.'+first.twRef.slice(0,12)+'.bundle.json','utf8'),JSON.stringify(first.bundle,null,2));

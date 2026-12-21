@@ -336,11 +336,51 @@ try {
   await click(keysButton);
   await wait(`!!document.querySelector('[role="dialog"]')`);
   assert((await evaluate(`document.querySelector('[role="dialog"]').innerText`)).includes('No backup exported from this browser yet.'));
-  const { root } = await call('DOM.getDocument', { depth: -1, pierce: true });
-  const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '[role="dialog"] input[type=file]' });
-  await call('DOM.setFileInputFiles', { nodeId, files: [path.join(tmp, 'made-up-backup.json')] });
+  const emptyFile = path.join(tmp, 'empty-backup.json');
+  fs.writeFileSync(emptyFile, JSON.stringify({ backupVersion: 'traceweave-shelf-backup-v1', exportedAt: '2026-12-01T10:00:00Z', keys: [], cards: [] }));
+  const preview = `document.querySelector('#backup-import-preview')`;
+  const chooseBackup = async (file) => {
+    const { root } = await call('DOM.getDocument', { depth: -1, pierce: true });
+    const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '[role="dialog"] input[type=file]' });
+    await call('DOM.setFileInputFiles', { nodeId, files: [file] });
+    await wait(`${preview} && document.activeElement === ${button('Cancel', preview)}`);
+  };
+  await evaluate(`(() => {
+    const names = ['keys', 'cards', 'trusted_keys', 'lookback_days', 'restored_backup'];
+    const read = name => localStorage.getItem('tw_shelf_' + name + '_v1');
+    const initial = names.map(read);
+    window.restoreUnchanged = () => names.every((name, i) => read(name) === initial[i]);
+  })()`);
+  // Even an empty backup could remove everything. Choosing it must be reversible.
+  await chooseBackup(emptyFile);
+  assert.deepEqual(await evaluate(`Array.from(${preview}.querySelectorAll('tbody tr:first-child td'), c => c.textContent)`), ['3', '0']);
+  assert(await evaluate('window.restoreUnchanged()'));
+  await press('Enter');
+  await wait(`!${preview} && document.activeElement === ${button('Import backup')}`);
+  assert(await evaluate('window.restoreUnchanged()'));
+  await chooseBackup(emptyFile);
+  await key('Escape');
+  await wait(`!document.querySelector('[role="dialog"]')`);
+  await click(keysButton);
+  await wait(`!!document.querySelector('[role="dialog"]')`);
+  assert(await evaluate(`!${preview} && window.restoreUnchanged()`));
+
+  // A storage notification from another tab invalidates the old counts until reload.
+  await chooseBackup(emptyFile);
+  await evaluate(`window.dispatchEvent(new StorageEvent('storage', { key: 'tw_shelf_keys_v1', storageArea: localStorage }))`);
+  await wait(`${button('Replace Shelf data', preview)}?.disabled`);
+  assert(await evaluate(`document.querySelector('[role="dialog"]').innerText.includes('Reload this page before exporting')`));
+  assert(await evaluate('window.restoreUnchanged()'));
+  await load(origin + '/');
+  await click(keysButton);
+  await wait(`!!document.querySelector('[role="dialog"]')`);
+  await chooseBackup(path.join(tmp, 'made-up-backup.json'));
+  assert.deepEqual(await evaluate(`Array.from(${preview}.querySelectorAll('tbody tr:first-child td'), c => c.textContent)`), ['3', '4']);
+  assert.equal(JSON.parse(await stored()).length, 3);
+  await click(button('Replace Shelf data', preview));
   await wait(`document.querySelector('[role="dialog"]').innerText.includes('Restored from a backup exported 2026-12-01T10:00:00Z. No cards added since.')`);
   assert(!(await evaluate(`document.querySelector('[role="dialog"]').innerText`)).includes('No backup exported'));
+  assert.equal(await stored(), fullBefore, 'the confirmed backup replaces the current cards');
   await shot('desktop-restored');
   await key('Escape');
   await wait(`!document.querySelector('[role="dialog"]')`);
