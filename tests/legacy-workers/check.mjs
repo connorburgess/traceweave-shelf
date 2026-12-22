@@ -21,7 +21,7 @@ function compile(file){return transpile(fs.readFileSync(path.join(root,'src',fil
 const json=v=>JSON.stringify(v);
 try{
  fs.mkdirSync(path.join(tmp,'lib'));
- for(const name of ['core-observation','core-job','wasm','input-limits','verification-summary','crypto','testing-page'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
+ for(const name of ['core-observation','core-job','wasm','input-limits','card-display','verify-display','verification-summary','crypto','testing-page'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
  const lib=name=>load(path.join(tmp,'lib',name+'.cjs'));
  const {CoreJobLease}=lib('core-job'),wasm=lib('wasm');
  fs.copyFileSync(path.join(root,'public/wasm/tw-wasm.js'),path.join(tmp,'loader.mjs'));
@@ -101,7 +101,7 @@ try{
   const hook={exports:{},require:()=>React,...clock};vm.runInNewContext(hookSource,hook);
   class FakeWorker{onmessage=null;onerror=null;terminated=0;sent=[];constructor(url){this.url=String(url);state.workers.push(this);}postMessage(v){this.sent.push(v);}terminate(){this.terminated++;}}
   const modules={'react':{...React,default:React},'react/jsx-runtime':{jsx:(tag,p)=>({tag,props:p}),jsxs:(tag,p)=>({tag,props:p})},'@/lib/use-core-job':hook.exports,
-   '@/lib/wasm':wasm,'@/lib/input-limits':lib('input-limits'),'@/lib/verification-summary':lib('verification-summary'),'./Icons.cjs':{ArrowUpRightIcon:()=>null},'./LimitsBlock.cjs':{LimitsBlock:()=>null},
+   '@/lib/wasm':wasm,'@/lib/input-limits':lib('input-limits'),'@/lib/verification-summary':lib('verification-summary'),'@/lib/verify-display':lib('verify-display'),'./Icons.cjs':{ArrowUpRightIcon:()=>null},'./LimitsBlock.cjs':{LimitsBlock:()=>null},
    '@/lib/testing-page':lib('testing-page'),'./MatchingNote.cjs':{MatchingNote:()=>null,DraftBadge:()=>null}};
   const context={exports:{},require:p=>{assert(Object.hasOwn(modules,p),'unexpected import '+p);return modules[p];},Worker:FakeWorker,URL,TextEncoder,TextDecoder,Promise,...clock,...globals};
   vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock/src/components/'+name+'.tsx')),context);
@@ -270,7 +270,7 @@ try{
  {
   const lease=new CoreJobLease(),tab=mount('VerifyTab',{cards:[],policy:testPolicy,preloadedCard:null,lease});const {state}=tab;
   await flush();assert.equal(state.workers.length,0);
-  tab.find(n=>n.tag==='textarea'&&n.props['aria-label']==='Registration bundle JSON').props.onChange({target:{value:'{"b":1}'}});tab.render();
+  tab.find(n=>n.tag==='textarea'&&n.props['aria-label']==='Record JSON (.bundle.json)').props.onChange({target:{value:'{"b":1}'}});tab.render();
   assert.equal(tab.button('Cancel verification').props.disabled,true);
   const staleStart=tab.primary().props.onClick;
   staleStart();tab.render();
@@ -289,8 +289,8 @@ try{
   tab.primary().props.onClick();tab.render();state.workers[2].onmessage({data:{error:'subject-mismatch'}});tab.render();
   assert(!lease.busy);assert(tab.page().includes('subject-mismatch'));counts.verifyTab++;
   // Bundle size refusal stays in the tab and starts no worker.
-  tab.find(n=>n.tag==='textarea'&&n.props['aria-label']==='Registration bundle JSON').props.onChange({target:{value:'x'.repeat(4194305)}});tab.render();
-  tab.primary().props.onClick();tab.render();assert.equal(state.workers.length,3);assert(tab.page().includes('Registration bundle exceeds the 4,194,304-byte limit.'));counts.verifyTab++;
+  tab.find(n=>n.tag==='textarea'&&n.props['aria-label']==='Record JSON (.bundle.json)').props.onChange({target:{value:'x'.repeat(4194305)}});tab.render();
+  tab.primary().props.onClick();tab.render();assert.equal(state.workers.length,3);assert(tab.page().includes('Record file exceeds the 4,194,304-byte limit.'));counts.verifyTab++;
  }
  const card={id:'card-1',twRef:'tw1-card',bundle:{card:1},sampleArtifactText:'sample text',subjectName:'sample.txt'};
  {
@@ -299,7 +299,7 @@ try{
   await flush();tab.render();
   assert.equal(state.workers.length,1);assert(lease.busy);
   const sent=state.workers[0].sent[0];assert.equal(sent.bundleJson,JSON.stringify(card.bundle,null,2));assert.deepEqual(Array.from(sent.artifactBytes),Array.from(new TextEncoder().encode('sample text')));
-  assert.equal(tab.button('sample.txt').props.disabled,true);
+  assert.equal(tab.find(n=>n.tag==='select'&&n.props.id==='verify-shelf-select').props.disabled,true);
   const late=state.workers[0].onmessage;lease.stopRunning();assert(!lease.busy);assert.equal(state.workers[0].terminated,1);
   late({data:{result:verified('preloaded after tab change')}});tab.render();assert(!tab.page().includes('preloaded after tab change'));
   assert(tab.page().includes('Stopped because you left this tab'));
