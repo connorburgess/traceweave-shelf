@@ -89,7 +89,7 @@ try {
  assert.deepEqual(await evaluate(`({...window.__replayProbe})`),{workers:0,reads:0});
  const deps=async()=>{await select('#replay-config',[comparison]);await select('#replay-reference',[reference]);await select('#replay-candidate',[candidate]);};
  assert.equal(await evaluate(`!!document.querySelector('#replay-kind')`),false);
- // Refusing a replacement clears only the configuration. Retry the same valid file.
+ // A refused replacement leaves the earlier configuration selected. Retry the same valid file.
  const oversizeConfig=path.join(tmp,'oversize-config.json')
  fs.writeFileSync(oversizeConfig,Buffer.alloc(65_537))
  // Check the keyboard request before injecting the file in place of an OS dialog.
@@ -108,10 +108,10 @@ try {
  assert.equal(dialogs()[0].params.backendNodeId,control.node.backendNodeId)
  await select('#replay-reference',[reference])
  await wait(`document.querySelector('#replay-reference-selection')?.textContent.trim()===${JSON.stringify("Selected file "+path.basename(reference))}`)
- const checkConfig=async(file,refused)=>{
+ const checkConfig=async(file,refused,kept=file)=>{
   await select('#replay-config',[file])
-  const selection=refused?'No file selected':'Selected file '+path.basename(file)
-  await wait(`document.querySelector('#replay-config-selection')?.textContent.trim()===${JSON.stringify(selection)}`)
+  const selection='Selected file '+path.basename(kept)
+  await wait(`document.querySelector('#replay-config-selection')?.textContent.trim()===${JSON.stringify(selection)}&&!!document.querySelector('#replay-config-error')===${refused}`)
   const state=await evaluate(`(()=>{
    const input=document.querySelector('input#replay-config[type="file"]')
    const button=document.querySelector('button#replay-config-choose')
@@ -130,14 +130,16 @@ try {
   const {nodes}=await call('Accessibility.getPartialAXTree',{nodeId:chooser.nodeId,fetchRelatives:false})
   const ax=nodes.find(n=>n.role?.value==='button')
   assert.equal(ax.name.value,'Choose file Comparison configuration (exact bytes)')
-  assert.equal(ax.description.value,refused?selection+' '+state.errorText:selection)
+  assert.equal(ax.description.value,refused?state.errorText:selection)
   assert.equal(await evaluate('document.activeElement.id'),'replay-config-choose')
   assert(state.reset&&state.visible)
-  assert(state.descriptions.includes('replay-config-selection'))
+  assert.equal(state.descriptions.includes('replay-config-selection'),!refused)
   assert.equal(state.descriptions.includes('replay-config-error'),refused)
   assert.equal(state.reference,"Selected file "+path.basename(reference))
   if(refused){
    assert.equal(state.errorRole,'alert')
+   assert(state.errorText.startsWith(path.basename(file)+' was refused.'))
+   assert(state.errorText.endsWith(' Still selected: '+path.basename(kept)+', chosen earlier.'))
    assert.match(state.errorText,/65,536 bytes/)
    assert.match(state.errorText,/refused before reading/)
   }else{
@@ -150,7 +152,7 @@ try {
  fs.writeFileSync(ambiguous,'')
  await checkConfig(ambiguous,false)
  await checkConfig(comparison,false)
- await checkConfig(oversizeConfig,true)
+ await checkConfig(oversizeConfig,true,comparison)
  await checkConfig(comparison,false)
  // A refused optional catalogue stays explained through unrelated edits.
  const oversizedCatalogue=path.join(tmp,'oversized-catalogue.json')
@@ -220,7 +222,7 @@ try {
  await evaluate(`document.querySelector('button[aria-label="Clear suppression catalogue"]').click()`)
  failWasm=true;await run();await wait(`!!document.querySelector('[role="alert"]')`);failWasm=false;await run();await wait(`document.querySelector('[role="status"]').textContent==='Reproduced.'`);
  const large=path.join(tmp,'large.json');fs.writeFileSync(large,Buffer.alloc(8388609));await select('#replay-loaded',[large]);await wait(`document.body.innerText.includes('refused before reading')`);
- assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),true,'the finished replay belongs to the files still selected');
  const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bodyAndFullReportReplay:oracle.native,exactDownloadByteEquality:true,bodySha256:createHash('sha256').update(fs.readFileSync(expected)).digest('hex'),changedConfigMismatch:true,changedFileNamed:true,swappedCataloguesNamed:true,formatDetectedWithoutSelect:true,singleHeadline:true,malformedDependencyRejected:true,malformedLoadedReportRefused:true,missingDependencyBeforeWorker:true,oversizeEarlyRefusal:true,staleOutputInvalidated:true,assetCancellation:true,assetFailureRetry:true,noHtmlElementsInPreview:true,keyboard:['Enter navigation','Enter replay both formats','Enter download both formats','Enter Cancel'],limitations:['CDP file injection substitutes for chooser','No full keyboard-only/AT/visual acceptance','Controlled asset-load cancellation only','Loopback correctness, not OS network denial'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
  assert.equal(report.exceptions.length,0);retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}

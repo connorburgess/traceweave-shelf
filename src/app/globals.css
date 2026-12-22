@@ -308,6 +308,7 @@ input[type="file"] {
 
 .fingerprint-names strong { color: var(--tw-mismatch); }
 .fingerprint-names ul { padding-left: 1.2rem; margin: 0.5rem 0; }
+.fingerprint-names p { margin: 0.5rem 0 0; }
 .fingerprint-names li + li { margin-top: 0.5rem; }
 .fingerprint-names bdi { white-space: pre-wrap; }
 .fingerprint-names code { font-family: var(--tw-font-mono); font-weight: 600; }

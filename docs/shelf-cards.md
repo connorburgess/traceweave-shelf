@@ -44,6 +44,8 @@ bundle, signature, key or limit wording changes.
 - Keys & Backup shows key creation and backup times in your local time zone. Hover over a
   time to see the UTC timestamp. The backup filename uses the local date of export.
   Shelf leaves unrecognized timestamps as supplied. The backup retains its original timestamps.
+- Choosing a backup file opens a review that compares the current data with the backup.
+  **Replace Shelf data** removes cards and signing keys missing from the backup.
 - After a restore from a backup file, Keys & Backup says "Restored from a backup exported
   <time>. No cards added since." instead of "No backup exported from this browser yet." Once a
   non-sample card is added that the restored backup did not hold, it says how many are not in

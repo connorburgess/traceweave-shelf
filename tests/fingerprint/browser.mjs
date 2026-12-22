@@ -117,7 +117,8 @@ try {
  await waitDownload('case.go.go-tokens.config.json');
  const nativeOut=path.join(tmp,'native.catalogue.json');
  oracle.buildCatalogue(download+'/case.go.go-tokens.config.json',[['case.go',source]],nativeOut);const native=fs.readFileSync(nativeOut);assert.deepEqual(bytes,native);
- // FP-1: refusal must precede reads, worker creation, readiness and exports.
+ // FP-1: refusal must precede reads and worker creation. The earlier file, its catalogue and its status stay.
+ const settled=await evaluate(`document.querySelector('[role="status"]').textContent`)
  await evaluate(`(()=>{window.__fpProbe={workers:0,reads:0};const W=window.Worker;window.Worker=class extends W{constructor(...args){super(...args);window.__fpProbe.workers++;}};const slice=File.prototype.slice;File.prototype.slice=function(...args){window.__fpProbe.reads++;return slice.apply(this,args);};})()`);
  const idRefusals=['Foo.go','two words.go','é.go','--flag.go','a'.repeat(62)+'.go'];
  const alertSelector='section[aria-labelledby="fingerprint-title"] [role="alert"]'
@@ -148,9 +149,10 @@ try {
   }
   if(rejected===mixed)assert((await chooserDescription()).includes('audit-test-note.go'))
   assert(await evaluate(`document.querySelector('${pickerTarget}').getAttribute('aria-describedby').split(' ').includes('fingerprint-names')`))
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').disabled`),true);
-  assert.equal(await evaluate(`document.querySelector('[role="status"]').textContent`),'Selection refused; no files were read.');
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue'||b.textContent==='Download exact configuration')`),false);
+  assert(await evaluate(`document.querySelector('${alertSelector}').textContent.includes('Still selected: case.go, chosen earlier.')`))
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').disabled`),false);
+  assert.equal(await evaluate(`document.querySelector('[role="status"]').textContent`),settled);
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).filter(b=>b.textContent==='Download catalogue'||b.textContent==='Download exact configuration').length`),2);
   assert.deepEqual(await evaluate(`({...window.__fpProbe})`),before);
  }
  const exact64='a'.repeat(61)+'.go';
@@ -183,10 +185,11 @@ try {
  await wait(`document.body.innerText.includes('drop.go —')`);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').focus()`);await key('Enter');
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
- // Over-limit selection is refused before worker start, preserving a clear error and removing stale export.
+ // Over-limit selection is refused before worker start, with a clear error, and the finished catalogue of the earlier file stays.
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([new Uint8Array(1048577)],'large.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
  await wait(`document.body.innerText.includes('maximum source size')`);
- assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),false);
+ assert(await evaluate(`document.body.innerText.includes('Still selected: drop.go, chosen earlier.')`));
+ assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),true);
  // Cancel during a deliberately delayed local asset response, not a core phase/timing budget probe.
  holdWasm=true;
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(validGo)}],'retry.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);

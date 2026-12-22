@@ -2,6 +2,7 @@
  * - keyboard focus after Start, Cancel, completion and an error;
  * - the candidate source files picker;
  * - refusals that name the catalogue over a limit, or the source files refused;
+ * - a refused file leaves the earlier selection, its result and its download in place, and says so once;
  * - one ID per element once every tab has been opened;
  * - 320 px width and an axe scan of the changed views.
  * Serves the static export in out/ (or SHELF_RENDER_ROOT). All inputs are made-up test content.
@@ -143,8 +144,9 @@ try {
     assert.deepEqual(found, [], 'axe: ' + name);
   };
   const fits = async (name) => {
-    assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth`), 'no sideways scroll: ' + name);
-    assert.deepEqual(await evaluate(`Array.from(${PANEL}.querySelectorAll('.catalogue-file button,.catalogue-file p,.catalogue-file span,.catalogue-file li,[role="status"],[role="alert"]')).filter(n=>n.getClientRects().length).filter(n=>{const r=n.getBoundingClientRect();return r.left<0||r.right>innerWidth;}).map(n=>n.textContent)`), [], 'inside the screen: ' + name);
+    // A phone view zooms out to fit content that is too wide, so innerWidth itself must still be 320.
+    assert.deepEqual(await evaluate(`[innerWidth,document.documentElement.scrollWidth<=innerWidth]`), [320, true], 'no sideways scroll: ' + name);
+    assert.deepEqual(await evaluate(`Array.from(${PANEL}.querySelectorAll('.replay-file button,.replay-file p,.replay-file span,.fingerprint-names,.fingerprint-names *,.catalogue-file button,.catalogue-file p,.catalogue-file span,.catalogue-file li,[role="status"],[role="alert"]')).filter(n=>n.getClientRects().length).filter(n=>{const r=n.getBoundingClientRect();return r.left<0||r.right>innerWidth;}).map(n=>n.textContent)`), [], 'inside the screen: ' + name);
   };
 
   const flows = [
@@ -237,19 +239,21 @@ try {
     await mode('catalogues'); await mode('sources');
     await pickSources([source, second]); await show('sources-accepted');
     await pickSources([source, badName]); await show('sources-refused');
-    assert.deepEqual(await picker(), refused); assert.deepEqual(await described(), [NAME, 'No files selected ' + BAD]);
+    const kept = BAD + ' None of the 2 files just chosen is in use. Still selected: case.go and other.go, chosen earlier.';
+    assert.deepEqual(await picker(), { ...both, refusal: kept, role: 'alert', alerts: 1 }); assert.deepEqual(await described(), [NAME, kept]);
     await pickSources([source, second]); assert.deepEqual(await picker(), both); assert.deepEqual(await described(), [NAME, '2 files selected']);
     await pickSources([source]); assert.deepEqual(await picker(), { ...none, shown: '1 file selected', list: [sizes[0]] });
     await pickSources([source]); assert.equal((await picker()).shown, '1 file selected');
     // Another field leaves the refusal in place; changing what is compared clears it.
-    await pickSources([badName]); await select('#catalogue-extractionConfig', [extraction]);
+    await mode('catalogues'); await mode('sources'); await pickSources([badName]); assert.deepEqual(await described(), [NAME, 'No files selected ' + BAD]);
+    await select('#catalogue-extractionConfig', [extraction]);
     assert.deepEqual(await picker(), refused);
     await mode('catalogues'); await mode('sources'); assert.deepEqual(await picker(), none);
   });
   await check('Candidate source files: every file with a refused name is named', async () => {
     await mode('catalogues'); await mode('sources');
     await pickSources([badName, source, write('Upper.go', 'package main\n'), write('turn\u202earound.go', 'package main\n')]);
-    assert.equal((await picker()).refusal, RULE('Not Allowed.go, Upper.go, turn\\u202earound.go'));
+    assert.equal((await picker()).refusal, RULE('Not Allowed.go, Upper.go, turn\\u202earound.go') + ' None of the 4 files just chosen is in use.');
   });
   await check('Candidate source files: every file over the configured size is named', async () => {
     await mode('catalogues'); await mode('sources');
@@ -302,6 +306,134 @@ try {
     for (const key of ['reference', 'candidate']) await select('#replay-' + key, [side === key ? crowded : reference]);
     if (side === 'suppression') await select('#replay-suppression', [crowded]);
     await refusal(replay, `${side[0].toUpperCase()}${side.slice(1)} catalogue exceeds 1,000 entries.`, 'replay-entries-' + side);
+  });
+
+  // A refused file changes nothing but its own message.
+  const bigConfig = write('big-config.json', Buffer.alloc(65_537)), bigCatalogue = write('big-catalogue.json', Buffer.alloc(4_194_305)), bigSource = write('big.go', Buffer.alloc(1_048_577));
+  const TOO_BIG = { config: 'maximum 65,536 bytes; refused before reading.', catalogue: 'maximum 4,194,304 bytes; refused before reading.' };
+  const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??null`);
+  // Records what the page's live regions say from here on: new alerts, and changed status and selection lines.
+  const listen = () => evaluate(`(()=>{const p=${PANEL};window.__said=[];window.__listener?.disconnect();window.__listener=new MutationObserver(list=>{const now=new Set();for(const m of list){const e=m.target.nodeType===1?m.target:m.target.parentElement;const live=e?.closest('[role="alert"],[aria-live="polite"]');if(live)now.add(live);for(const n of m.addedNodes)if(n.nodeType===1){if(n.matches('[role="alert"]'))now.add(n);n.querySelectorAll('[role="alert"]').forEach(a=>now.add(a));}}for(const n of now)if(n.isConnected)window.__said.push(n.textContent);});window.__listener.observe(p,{subtree:true,childList:true,characterData:true});})()`);
+  const said = () => evaluate('window.__said');
+  const save = async (label, file) => {
+    const target = inTmp('downloads'); fs.rmSync(target, { recursive: true, force: true }); fs.mkdirSync(target);
+    await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: target });
+    await evaluate(`${button(label)}.click()`);
+    for (let i = 0; i < 100 && !(fs.existsSync(path.join(target, file)) && fs.statSync(path.join(target, file)).size); i++) await delay(50);
+    return fs.readFileSync(path.join(target, file));
+  };
+  const finishRun = async (flow) => { await evaluate(`${button(flow.start)}.click()`); await wait(`${PANEL}.querySelector('[role="status"]').textContent.startsWith(${JSON.stringify(flow.done)})`); };
+  /** Refuses `files` twice: one announcement each time, and the status, selection and result do not move. */
+  const refuseAndKeep = async ({ flow, input, files, error, message, selection, result }) => {
+    const chooser = input + '-choose', before = [await status(), await evaluate(`${PANEL}.querySelector('details.verification-details .mono')?.textContent??''`), await text(selection)];
+    await evaluate(`document.querySelector('${chooser}').focus()`);
+    for (let i = 0; i < 2; i++) {
+      await listen(); await select(input, files);
+      assert.equal(await text(error), message);
+      assert.deepEqual(await said(), [message], 'announced once');
+    }
+    assert.equal(await evaluate(`${PANEL}.querySelectorAll('[role="alert"]').length`), 1);
+    assert.equal(await evaluate(`'#'+document.activeElement.id`), chooser, 'focus stays');
+    assert.deepEqual([await status(), await evaluate(`${PANEL}.querySelector('details.verification-details .mono')?.textContent??''`), await text(selection)], before);
+    assert.equal(await evaluate(`!!${button(flow.download)}`), result, 'download');
+    assert.equal(await evaluate(`document.querySelector('${chooser}').getAttribute('aria-describedby').split(' ').some(id=>document.getElementById(id)?.textContent.includes('Still selected: '))`), true, 'the button is described by it');
+  };
+  const [fingerprint] = flows;
+  const refuseFingerprint = async (files, message, result) => {
+    const before = [await status(), await text('#fingerprint-selection')];
+    await evaluate(`document.querySelector('#fingerprint-choose').focus()`);
+    for (let i = 0; i < 2; i++) { await listen(); await select('#fingerprint-files', files); assert.equal(await text('#fingerprint-names'), message); assert.deepEqual(await said(), [message], 'announced once'); }
+    assert.equal(await evaluate('document.activeElement.id'), 'fingerprint-choose');
+    assert.deepEqual([await status(), await text('#fingerprint-selection')], before);
+    assert.equal(await evaluate(`!!${button(fingerprint.download)}`), result, 'download');
+  };
+  const profile = async (value) => { await evaluate(`(()=>{const s=document.querySelector('#fingerprint-profile');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}));})()`); await delay(60); };
+  const NAMES = (name, hint) => `Check the filenamesFile 2 · ${name}${hint}`;
+  await check('Fingerprint: refused files keep the earlier files, catalogue and download', async () => {
+    await open(fingerprint.panel); await profile('rs-tokens'); await profile('go-tokens');
+    await select('#fingerprint-files', [source, second]); await finishRun(fingerprint);
+    const saved = await save(fingerprint.download, 'case.go-and-1-more.go-tokens.catalogue.json');
+    await refuseFingerprint([bigSource], 'File refused big.go: maximum source size is 1,048,576 bytes.Still selected: case.go and other.go, chosen earlier.', true);
+    await select('#fingerprint-files', [source, badName]); await evaluate(`document.querySelector('#fingerprint-names').scrollIntoView({block:'center'})`); await shot('fingerprint-refused-kept');
+    const names = await text('#fingerprint-names');
+    assert(names.startsWith(NAMES('Not Allowed.go', 'Try not-allowed.go')), names); assert(names.includes('None of the 2 files just chosen is in use. Still selected: case.go and other.go, chosen earlier.'), names);
+    await width(320); await fits('fingerprint refused'); await scan('fingerprint refused at 320 px'); await width(1280);
+    assert.deepEqual(await save(fingerprint.download, 'case.go-and-1-more.go-tokens.catalogue.json'), saved, 'same bytes');
+    const many = Array.from({ length: 33 }, (_, i) => write(`many${i}.go`, 'package main\n'));
+    await select('#fingerprint-files', many);
+    assert.equal(await text('#fingerprint-names'), 'Files refused At most 32 source files are allowed.None of the 33 files just chosen (many0.go and 32 more) is in use. Still selected: case.go and other.go, chosen earlier.');
+    await select('#fingerprint-files', [source]); assert.equal(await text('#fingerprint-names'), null); assert.equal(await evaluate(`!!${button(fingerprint.download)}`), false, 'an accepted choice removes the old catalogue');
+  });
+  await check('Fingerprint: changing the profile clears the files and the refusal', async () => {
+    await open(fingerprint.panel); await profile('go-tokens'); await select('#fingerprint-files', [source]); await select('#fingerprint-files', [bigSource]);
+    assert((await text('#fingerprint-names')).includes('Still selected: case.go, chosen earlier.'));
+    await profile('rs-tokens'); assert.equal(await text('#fingerprint-names'), null); assert.equal(await text('#fingerprint-selection'), 'No files selected.');
+    await select('#fingerprint-files', [source]); assert.equal(await text('#fingerprint-names'), 'File refused case.go: select .rs files for this profile. No automatic profile switching is performed.');
+    await profile('go-tokens');
+  });
+  const shipped = () => wait(`${PANEL}.innerText.includes('Using Shelf’s comparison configuration for Go (go-tokens), picked from the reference catalogue.')`);
+  await check('Catalogue comparison: a refused file keeps the earlier file, report and download', async () => {
+    await open(compare.panel); await mode('sources'); await mode('catalogues'); await compare.prepare(); await finishRun(compare);
+    const saved = await save(compare.download, 'comparison.body.json');
+    for (const [key, label] of [['reference', 'Reference catalogue'], ['candidate', 'Candidate catalogue']]) {
+      await refuseAndKeep({ flow: compare, input: '#catalogue-' + key, files: [bigCatalogue], error: `#catalogue-${key}-error`, selection: `#catalogue-${key}-selection`, result: true,
+        message: `big-catalogue.json was refused. ${label}: ${TOO_BIG.catalogue} Still selected: reference.json, chosen earlier.` });
+      await evaluate(`document.querySelector('#catalogue-${key}-choose').scrollIntoView({block:'center'})`); await shot(`catalogue-${key}-refused-kept`);
+      await select('#catalogue-' + key, [reference]); assert.equal(await text(`#catalogue-${key}-error`), null); await shipped(); await finishRun(compare);
+    }
+    await select('#catalogue-reference', [bigCatalogue]); await shipped();
+    await width(320); await fits('catalogue refused'); await scan('catalogue refused at 320 px'); await evaluate(`document.querySelector('#catalogue-reference-choose').scrollIntoView({block:'center'})`); await shot('catalogue-refused-kept-320'); await width(1280);
+    assert.deepEqual(await save(compare.download, 'comparison.body.json'), saved, 'same bytes');
+    await mode('sources'); assert.equal(await text('#catalogue-reference-error'), null); assert.equal(await text('#catalogue-reference-selection'), 'No file selected');
+    assert.equal(await status(), 'Comparison type changed. Select the files again.');
+  });
+  await check('Catalogue comparison: a refused configuration keeps the one in use, yours or Shelf’s', async () => {
+    await open(compare.panel); await mode('sources'); await mode('catalogues'); await compare.prepare(); await finishRun(compare);
+    const CONFIG = 'big-config.json was refused. Comparison configuration (exact bytes): ' + TOO_BIG.config;
+    await evaluate(`document.querySelector('#catalogue-comparisonConfig').closest('details').open=true`);
+    await select('#catalogue-comparisonConfig', [bigConfig]);
+    assert.equal(await text('#catalogue-comparisonConfig-error'), CONFIG + ' Shelf’s comparison configuration for Go (go-tokens) will be used unless you choose another file.');
+    await shipped(); assert.equal(await evaluate(`!!${button(compare.download)}`), true, 'the report made with Shelf’s configuration stays');
+    await evaluate(`${PANEL}.querySelector('[aria-label="Clear comparison configuration"]').click()`); await delay(60);
+    assert.equal(await text('#catalogue-comparisonConfig-error'), null); assert.equal(await evaluate(`!!${button(compare.download)}`), true, 'clearing a refusal changes no input');
+    await select('#catalogue-comparisonConfig', [comparison]); await finishRun(compare);
+    await refuseAndKeep({ flow: compare, input: '#catalogue-comparisonConfig', files: [bigConfig], error: '#catalogue-comparisonConfig-error', selection: '#catalogue-comparisonConfig-selection', result: true, message: CONFIG + ' Still selected: compare.json, chosen earlier.' });
+    assert(await evaluate(`${PANEL}.innerText.includes('Using your comparison configuration: compare.json.')`));
+    await evaluate(`document.querySelector('#catalogue-comparisonConfig').closest('details').open=false`);
+  });
+  await check('Candidate source files: one refused keeps the earlier set, report and extraction configuration', async () => {
+    await open(compare.panel); await mode('catalogues'); await mode('sources');
+    await select('#catalogue-reference', [reference]); await select('#catalogue-extractionConfig', [extraction]); await pickSources([source, second]); await shipped(); await finishRun(compare);
+    await refuseAndKeep({ flow: compare, input: '#catalogue-sources', files: [source, badName], error: '#catalogue-sources-error', selection: '#catalogue-sources-selection', result: true, message: BAD + ' None of the 2 files just chosen is in use. Still selected: case.go and other.go, chosen earlier.' });
+    assert.deepEqual((await picker()).list, sizes);
+    await width(320); await delay(100); await fits('sources refused beside a report'); await scan('sources refused beside a report at 320 px'); await show('sources-refused-kept-320'); await width(1280);
+    await select('#catalogue-sources', [bigSource]);
+    assert.equal(await text('#catalogue-sources-error'), 'big.go: maximum 1,048,576 bytes; refused before reading. Still selected: case.go and other.go, chosen earlier.');
+    await pickSources([source, second]); await finishRun(compare);
+    await refuseAndKeep({ flow: compare, input: '#catalogue-extractionConfig', files: [bigConfig], error: '#catalogue-extractionConfig-error', selection: '#catalogue-extractionConfig-selection', result: true, message: `big-config.json was refused. Candidate extraction configuration (exact bytes): ${TOO_BIG.config} Still selected: extract.json, chosen earlier.` });
+  });
+  await check('Replay report: a refused file keeps the earlier file, result and download', async () => {
+    await open(replay.panel); await replay.prepare();
+    await evaluate(`${PANEL}.querySelector('[aria-label="Clear suppression catalogue"]')?.click()`); await finishRun(replay);
+    const saved = await save(replay.download, 'replayed.body.json');
+    // Optional: with none selected, a refused one leaves the replay without one, and the result still fits.
+    await select('#replay-suppression', [bigCatalogue]);
+    const SUPPRESSION = `big-catalogue.json was refused. Suppression catalogue (optional; required when the original used one): ${TOO_BIG.catalogue}`;
+    assert.equal(await text('#replay-suppression-error'), SUPPRESSION + ' Replay will run without this catalogue unless you choose another file.');
+    assert.equal(await evaluate(`!!${button(replay.download)}`), true);
+    await evaluate(`${PANEL}.querySelector('[aria-label="Clear suppression catalogue"]').click()`); await delay(60);
+    assert.equal(await text('#replay-suppression-error'), null); assert.equal(await evaluate(`!!${button(replay.download)}`), true, 'clearing a refusal changes no input');
+    for (const [key, label, file, kept, limit] of [['loaded', 'Saved report (report body or full report)', bigCatalogue, 'body.json', 'catalogue'], ['config', 'Comparison configuration (exact bytes)', bigConfig, 'compare.json', 'config'], ['reference', 'Reference catalogue (exact bytes)', bigCatalogue, 'reference.json', 'catalogue'], ['candidate', 'Candidate catalogue (exact bytes)', bigCatalogue, 'reference.json', 'catalogue']]) {
+      await refuseAndKeep({ flow: replay, input: '#replay-' + key, files: [file], error: `#replay-${key}-error`, selection: `#replay-${key}-selection`, result: true, message: `${path.basename(file)} was refused. ${label}: ${TOO_BIG[limit]} Still selected: ${kept}, chosen earlier.` });
+      if (key === 'reference') { await evaluate(`document.querySelector('#replay-reference-choose').scrollIntoView({block:'center'})`); await shot('replay-refused-kept'); }
+      assert.deepEqual(await save(replay.download, 'replayed.body.json'), saved, 'same bytes');
+      await select('#replay-' + key, [{ loaded: body, config: comparison }[key] ?? reference]); await finishRun(replay);
+    }
+    await select('#replay-suppression', [reference]); await evaluate(`${button(replay.start)}.click()`); await wait(`!!${button(replay.download)}`);
+    await refuseAndKeep({ flow: replay, input: '#replay-suppression', files: [bigCatalogue], error: '#replay-suppression-error', selection: '#replay-suppression-selection', result: true, message: SUPPRESSION + ' Still selected: reference.json, chosen earlier.' });
+    await width(320); await fits('replay refused'); await scan('replay refused at 320 px'); await evaluate(`document.querySelector('#replay-suppression-choose').scrollIntoView({block:'center'})`); await shot('replay-refused-kept-320'); await width(1280);
+    await evaluate(`${PANEL}.querySelector('[aria-label="Clear suppression catalogue"]').click()`); await delay(60);
+    assert.equal(await text('#replay-suppression-selection'), 'No file selected'); assert.equal(await evaluate(`!!${button(replay.download)}`), false, 'clearing a selected file changes the inputs');
   });
 
   await check('IDs are unique once every tab has been opened', async () => {

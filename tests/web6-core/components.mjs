@@ -43,7 +43,8 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
    assert.match(text(alert()), /other\.py/);
    assert.equal(flatten(alert()).filter(n => n.tag === 'bdi').length,5);
    assert.equal(picker().props['aria-invalid'],true);
-   assert.equal(button(startLabel).props.disabled,true);
+   assert.equal(button(startLabel).props.disabled,false);
+   assert.match(text(alert()), /Still selected: x\.go, chosen earlier\./);
    assert.equal(workers.length,0);
    choose(['line\n\u202ename.go']);
    assert.match(text(alert()), /line\\u000a\\u202ename\.go/);
