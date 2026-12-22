@@ -1,5 +1,5 @@
 import { createObservation } from "./core-observation";
-import type { CoreSink, CoreObservationEvent } from "./core-observation";
+import type { CoreFinish, CoreSink, CoreObservationEvent } from "./core-observation";
 export interface CoreWorker {
   terminate(): void;
   postMessage(input: unknown): void;
@@ -18,7 +18,7 @@ export class CoreJobLease {
   // Completed downloads outlive worker ownership, leaving the tab and other tabs' jobs; cancelActive() revokes the latest.
   private revokeResult: (() => void) | null = null;
   private active: {id:number; worker:CoreWorker|null; cancel:()=>void; stop:()=>void; observation:ReturnType<typeof createObservation>} | null = null;
-  constructor(private readonly sink: CoreSink | null = null) {}
+  constructor(private readonly sink: CoreSink | null = null, private readonly finish: CoreFinish | null = null) {}
   get busy() { return this.active !== null; }
   cancelActive() {
     if(this.observing)throw new Error("Observation callbacks cannot control jobs.");
@@ -49,6 +49,7 @@ export class CoreJobLease {
       this.active=null;
       try { session.worker?.terminate(); } catch { /* ownership is still released */ }
       observation.emit("terminate","end"); observation.emit("ready","end");
+      if(this.finish){this.observing=true;try{this.finish(id,observation.coverage);}catch{/* recording never changes the job */}finally{this.observing=false;}}
       return true;
     };
     session.cancel=()=>{
