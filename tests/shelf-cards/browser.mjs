@@ -158,6 +158,41 @@ try {
   await wait(`!!document.querySelector('.first-steps')`);
   assert.equal(await evaluate(`${backupStep}.disabled`), false, 'a key exists after sample cards');
   counts.firstRun++;
+  // K-4. Review the sample key change without generating another key.
+  {
+    const drawer = `document.querySelector('[role="dialog"]')`;
+    const review = `document.querySelector('#rotate-key-review')`;
+    const rotate = button('Rotate key', drawer);
+    const cancel = button('Cancel', review);
+    const openReview = async () => {
+      await click(rotate);
+      await wait(`!!${review} && document.activeElement === ${cancel}`);
+      assert(await evaluate(`${review}.innerText.includes('Export again afterward')`));
+    };
+    await evaluate(`(() => {
+      const read = () => localStorage.getItem('tw_shelf_keys_v1');
+      const original = read();
+      window.sampleKeysUnchanged = () => !!original && read() === original;
+    })()`);
+    await click(keysButton);
+    await wait(`!!${drawer}`);
+    await openReview();
+    await key('Escape');
+    await wait(`!!${drawer} && !${review} && document.activeElement === ${rotate}`);
+    await openReview();
+    await click(cancel);
+    await wait(`!!${drawer} && !${review} && document.activeElement === ${rotate}`);
+    await openReview();
+    await click(`${drawer}.querySelector('[aria-label="Close drawer"]')`);
+    await wait(`!${drawer}`);
+    await click(keysButton);
+    await wait(`!!${drawer} && !${review}`);
+    assert(await evaluate('window.sampleKeysUnchanged()'));
+    await evaluate('delete window.sampleKeysUnchanged');
+    await key('Escape');
+    await wait(`!${drawer}`);
+  }
+
 
   // Cards with distinct, made-up dates and titles (stored card fields only; bundles untouched).
   await click(`Array.from(document.querySelectorAll('.landing button')).find(b => b.textContent.includes('explore sample cards'))`);
