@@ -8,6 +8,9 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
   const [busy,setBusy]=useState(false), [status,setStatus]=useState(initial), [heartbeat,setHeartbeat]=useState("");
   const handle=useRef<ReturnType<CoreJobLease["start"]>|null>(null);
   const mounted=useRef(true);
+  const startButton=useRef<HTMLButtonElement>(null), cancelButton=useRef<HTMLButtonElement>(null), statusMessage=useRef<HTMLParagraphElement>(null);
+  /** Start is disabled and Cancel removed while they may hold focus. Move it to the status line, but only from that button. */
+  function keepFocus(leaving:HTMLButtonElement|null){if(leaving&&leaving===document.activeElement)statusMessage.current?.focus();}
   const phaseTimer=useRef<ReturnType<typeof setTimeout>|null>(null), pendingPhase=useRef("");
   function clearPhase(){if(phaseTimer.current!==null)clearTimeout(phaseTimer.current);phaseTimer.current=null;pendingPhase.current="";}
 
@@ -18,14 +21,14 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
     const timer=setInterval(()=>{if(!mounted.current || !handle.current?.isCurrent())return;seconds++;setHeartbeat(`Job active for ${seconds} seconds. Waiting or working; this is not engine progress.`);},1000);
     return()=>clearInterval(timer);
   },[busy]);
-  function invalidate(){clearPhase();handle.current?.cancel();handle.current=null;setBusy(false);setHeartbeat("");}
+  function invalidate(){clearPhase();handle.current?.cancel();handle.current=null;keepFocus(cancelButton.current);setBusy(false);setHeartbeat("");}
   /** Returns false when refused because another job holds the lease; `started` runs only when the job goes ahead, before it starts. */
   function run<T>(factory:()=>Worker, input:Record<string,unknown>, result:(value:T)=>void, error:(message:string)=>void, started?:()=>void):boolean {
     if(handle.current?.isCurrent() || lease.busy) {error("Another core job is active. Cancel it before starting a new one.");return false;}
     started?.();
-    setBusy(true);setHeartbeat("");
+    keepFocus(startButton.current);setBusy(true);setHeartbeat("");
     // A terminal callback may run synchronously if construction/postMessage throws.
-    const finish=()=>{clearPhase();if(mounted.current){setBusy(false);setHeartbeat("");}};
+    const finish=()=>{clearPhase();if(mounted.current){keepFocus(cancelButton.current);setBusy(false);setHeartbeat("");}};
     let job:ReturnType<CoreJobLease["start"]>|null=null;
     job=lease.start<T>(factory,input,{
       phase:phase=>{
@@ -44,5 +47,5 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
     handle.current=job;
     return true;
   }
-  return {busy,status,setStatus,heartbeat,invalidate,run,canDownload:()=>mounted.current && !!handle.current?.isValid()};
+  return {busy,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,invalidate,run,canDownload:()=>mounted.current && !!handle.current?.isValid()};
 }

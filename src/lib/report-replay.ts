@@ -115,9 +115,9 @@ export function replayReport(tw: TraceweaveWasmInstance, kind: ReplayKind, loade
     const expectedDigest=observeCall(observation,"validate",()=>validatedReplayDigest(tw,kind,loaded));
     // Invalid dependencies intentionally go raw to the engine for its canonical
     // rejection. Only validated catalogue fields are inspected for product caps.
-    for(const bytes of [reference,candidate,suppression]) if(bytes && tw.validate("catalogue",bytes).ok) {
+    for(const [label,bytes] of [["Reference",reference],["Candidate",candidate],["Suppression",suppression]] as const) if(bytes && tw.validate("catalogue",bytes).ok) {
       const cat=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
-      if(cat.artifacts.length>ENTRY_LIMIT) throw new Error("Catalogue exceeds 1,000 entries.");
+      if(cat.artifacts.length>ENTRY_LIMIT) throw new Error(`${label} catalogue exceeds 1,000 entries.`);
     }
     const bytes=observeCall(observation,"compare",()=>tw.compare(config,reference,candidate,{suppression}));
     outputStarted=true;

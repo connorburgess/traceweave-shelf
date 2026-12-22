@@ -13,7 +13,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   const [result,setResultState]=useState<ReplayResult|null>(null);
   const currentResult=useRef<ReplayResult|null>(null);
   function setResult(value:ReplayResult|null){currentResult.current=value;setResultState(value);}
-  const {busy,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select the saved report and the files it was made from.");
+  const {busy,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select the saved report and the files it was made from.");
   const [error,setError]=useState("");
   const [refusals,setRefusals]=useState<Partial<Record<FileKey,string>>>({});
   function invalidate(){stop();setResult(null);setError("");setStatus("Inputs changed. Run a new replay.");}
@@ -91,9 +91,9 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
       {field("reference","Reference catalogue (exact bytes)")}{field("candidate","Candidate catalogue (exact bytes)")}
       {field("suppression","Suppression catalogue (optional; required when the original used one)")}
       <p className="field-hint">If any file differs from the original, the result will not reproduce. Replay runs in this browser and stores nothing. It does not check signatures, who made the report, or when; for registrations, use Verify registration.</p>
-      <button className="btn btn-primary" type="button" disabled={busy} onClick={start}>Replay comparison</button>{" "}
-      {busy&&<button className="btn" type="button" onClick={cancel}>Cancel replay</button>}
-      <p role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert">{error}</p>}
+      <button ref={startButton} className="btn btn-primary" type="button" disabled={busy} onClick={start}>Replay comparison</button>{" "}
+      {busy&&<button ref={cancelButton} className="btn" type="button" onClick={cancel}>Cancel replay</button>}
+      <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert">{error}</p>}
       {result&&<div>
         <h2>{result.reproduced?"Reproduced: these files give exactly the same report ✓":"Not reproduced: these files give a different report"}</h2>
         {!result.reproduced&&<MismatchExplanation checks={result.inputChecks} names={{config:selection.config?.name,reference:selection.reference?.name,candidate:selection.candidate?.name,suppression:selection.suppression?.name}} />}

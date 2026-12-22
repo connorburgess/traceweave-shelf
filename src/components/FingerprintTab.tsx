@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { admitSources, EXTENSIONS, FILE_LIMIT, isSourceName, SourceNameError } from "@/lib/fingerprint";
+import { admitSources, displayFilename, EXTENSIONS, FILE_LIMIT, isSourceName, SourceNameError } from "@/lib/fingerprint";
 import type { FingerprintOutput } from "@/lib/fingerprint";
 import { suggestSubjectLabel } from "@/lib/registration-label";
 import { COMPARE_PROFILES } from "@/lib/wasm";
@@ -10,12 +10,6 @@ import type { CompareProfileId } from "@/lib/types";
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
-
-// Keep line breaks and direction controls in a filename from rearranging the alert.
-function displayFilename(name: string) {
-  return name.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,
-    ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`) || "(empty name)";
-}
 
 /** Display only. Neither the File objects nor the catalogue IDs are changed. */
 function filenameHints(names: string[], extension: string) {
@@ -44,7 +38,7 @@ function filenameHints(names: string[], extension: string) {
 export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   const [profile, setProfile] = useState<CompareProfileId>("go-tokens");
   const [files, setFiles] = useState<File[]>([]);
-  const {busy:running,status,setStatus,heartbeat,canDownload,invalidate,run}=useCoreJob(lease,"Select files and an extraction profile.");
+  const {busy:running,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,canDownload,invalidate,run}=useCoreJob(lease,"Select files and an extraction profile.");
   const [error, setError] = useState<string | ReturnType<typeof filenameHints>>("");
   const [result, setResultState] = useState<FingerprintOutput | null>(null);
   const currentResult=useRef<FingerprintOutput|null>(null);
@@ -156,9 +150,9 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       </p>
       <ul>{files.map(f => <li key={f.name}>{f.name} — {f.size.toLocaleString("en-US")} bytes</li>)}</ul>
       <p className="field-hint">Files are read in this browser and are not stored. Nothing is downloaded until you choose to.</p>
-      <button type="button" className="btn btn-primary" disabled={running || !files.length} onClick={start}>Fingerprint files</button>{" "}
-      {running && <button type="button" className="btn" onClick={cancel}>Cancel fingerprinting</button>}
-      <p role="status" aria-live="polite">{status}</p>
+      <button ref={startButton} type="button" className="btn btn-primary" disabled={running || !files.length} onClick={start}>Fingerprint files</button>{" "}
+      {running && <button ref={cancelButton} type="button" className="btn" onClick={cancel}>Cancel fingerprinting</button>}
+      <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite">{status}</p>
       <p aria-live="off">{heartbeat}</p>
       {typeof error === "string" && error && <p role="alert">{error}</p>}
       {result && <div>
