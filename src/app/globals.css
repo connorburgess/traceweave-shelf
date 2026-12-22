@@ -284,6 +284,21 @@ input[type="file"] {
   opacity: 0.75;
 }
 
+.fingerprint-names {
+  margin-top: 0.75rem;
+  border-left: 3px solid var(--tw-mismatch);
+  background: var(--tw-mismatch-bg);
+  padding: 0.8rem 1rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.fingerprint-names strong { color: var(--tw-mismatch); }
+.fingerprint-names ul { padding-left: 1.2rem; margin: 0.5rem 0; }
+.fingerprint-names li + li { margin-top: 0.5rem; }
+.fingerprint-names bdi { white-space: pre-wrap; }
+.fingerprint-names code { font-family: var(--tw-font-mono); font-weight: 600; }
+
 /* Dropzone */
 .dropzone {
   border: 1px dashed var(--tw-border-strong);
