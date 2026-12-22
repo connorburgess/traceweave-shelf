@@ -31,7 +31,8 @@ try{
  await call('Page.navigate',{url:origin+'/#register'});await wait(`!!document.querySelector('#reg-created')`);await evaluate(`document.documentElement.setAttribute('data-theme','light')`);
  const cards=()=>evaluate(`JSON.parse(localStorage.getItem('tw_shelf_cards_v1')||'[]')`);
  const claimOf=card=>JSON.parse(Buffer.from(card.bundle.envelope.payload,'base64')).predicate.claims?.createdAt;
- const sign=async n=>{await press('Sign & save to Shelf');await wait(`JSON.parse(localStorage.getItem('tw_shelf_cards_v1')||'[]').length===${n}`);return (await cards())[0];};
+ const confirmDup=async()=>{const box=await evaluate(`!!document.querySelector('#reg-confirm-duplicate')`);if(box)await evaluate(`document.querySelector('#reg-confirm-duplicate').click()`);};
+ const sign=async n=>{await confirmDup();await press('Sign & save to Shelf');await wait(`JSON.parse(localStorage.getItem('tw_shelf_cards_v1')||'[]').length===${n}`);return (await cards())[0];};
  const field=()=>evaluate(`(()=>{const d=document.querySelector('#reg-created');return{type:d.type,value:d.value,invalid:d.getAttribute('aria-invalid'),time:!!document.querySelector('#reg-created-time'),clear:!!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Clear date'),error:document.querySelector('#reg-created-error')?.textContent??null,stored:document.querySelector('#reg-created-stored')?.textContent??'',scheme:getComputedStyle(d).colorScheme}})()`);
  await choose('input[type=file]',tmp+'/'+screenshotName);await wait(`document.querySelector('#reg-subject').value!==''`);
  // Empty by default: nothing filled in, no claim signed.
@@ -50,7 +51,7 @@ try{
  // A half-typed date is refused at the field, not silently dropped.
  await evaluate(`document.querySelector('#reg-created').focus()`);await call('Input.dispatchKeyEvent',{type:'keyDown',key:'1',code:'Digit1',text:'1'});await call('Input.dispatchKeyEvent',{type:'keyUp',key:'1',code:'Digit1'});
  assert.equal(await evaluate(`document.querySelector('#reg-created').validity.badInput`),true);
- await press('Sign & save to Shelf');await wait(`!!document.querySelector('#reg-created-error')`);const partial=await field();assert.equal(partial.invalid,'true');assert.equal(await evaluate(`document.activeElement.id`),'reg-created');assert.equal((await cards()).length,4);
+ await confirmDup();await press('Sign & save to Shelf');await wait(`!!document.querySelector('#reg-created-error')`);const partial=await field();assert.equal(partial.invalid,'true');assert.equal(await evaluate(`document.activeElement.id`),'reg-created');assert.equal((await cards()).length,4);
  await shot('claimed-date-half-typed-light');
  await press('Clear date');const recovered=await field();assert.equal(recovered.error,null);assert.equal(await evaluate(`document.querySelector('#reg-created').validity.badInput`),false);
  // Native picker follows the theme.

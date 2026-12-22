@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
 import {artifact,publicTestKey,screenshotName} from './fixture.mjs';
+import {readDownload} from '../support/wait-for-download.mjs';
 const root=process.cwd(),out=process.env.SHELF_RENDER_ROOT||path.join(root,'out'),baseline=process.env.SHELF_BASELINE==='1',evidence=process.env.SHELF_UX_EVIDENCE_DIR;assert(evidence,'Set SHELF_UX_EVIDENCE_DIR');fs.mkdirSync(evidence,{recursive:true});
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shelf-clarify-browser-')),requests=[],events=[],load=createRequire(import.meta.url),keyFixture=publicTestKey();
 fs.writeFileSync(tmp+'/crypto.cjs',ts.transpileModule(fs.readFileSync(root+'/src/lib/crypto.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
@@ -51,7 +52,7 @@ try{
   }
   await shot('register-error-mobile');await press('Dismiss error');await wait(`!Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Dismiss error')`);await input('#reg-subject','valid.png');await wait(`document.querySelector('#reg-subject').getAttribute('aria-invalid')==='false'`);assert(!await evaluate(`!!document.querySelector('#reg-subject-error')`));
   await press('Sign & save to Shelf');await wait(`document.body.textContent.includes('Saved to your Shelf')`);const card=await evaluate(`JSON.parse(localStorage.getItem('tw_shelf_cards_v1'))[0]`);const payload=JSON.parse(Buffer.from(card.bundle.envelope.payload,'base64'));assert.equal(payload.subject[0].name,'valid.png');assert.equal(payload.subject[0].digest.sha256,createHash('sha256').update(artifact).digest('hex'));assert.equal(card.title,screenshotName.slice(0,-4));
-  await press('Download record');for(let i=0;i<100&&!fs.existsSync(download+'/'+card.subjectName+'.'+card.twRef.slice(0,12)+'.bundle.json');i++)await delay(100);assert.equal(fs.readFileSync(download+'/'+card.subjectName+'.'+card.twRef.slice(0,12)+'.bundle.json','utf8'),JSON.stringify(card.bundle,null,2));await limitsOnce('register-after-sign');
+  await press('Download record');assert.equal(await readDownload(events,download,card.subjectName+'.'+card.twRef.slice(0,12)+'.bundle.json'),JSON.stringify(card.bundle,null,2));await limitsOnce('register-after-sign');
   // The success area's back-up prompt replaces the one-time key notice; its button opens Keys & Backup.
   assert(!await evaluate(`!!document.querySelector('.key-notice')`),'key notice hidden while the back-up prompt shows');
   await press('Back up your key');await wait(`!!document.querySelector('[role="dialog"]')`);await evaluate(`document.querySelector('[aria-label="Close drawer"]').click()`);await wait(`!document.querySelector('[role="dialog"]')`);

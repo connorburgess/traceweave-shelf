@@ -374,6 +374,7 @@ export function ShelfApp() {
           <RegisterTab
             activeKey={activeKey}
             policy={policy}
+            cards={cards}
             onEnsureKey={handleEnsureKey}
             onCardCreated={handleCardCreated}
             onVerifyCard={handleVerifyCard}
