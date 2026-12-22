@@ -121,11 +121,19 @@ try {
   assert.deepEqual(await evaluate(`({...window.__fpProbe})`),before);
  }
  const exact64='a'.repeat(61)+'.go';
+ // A valid 64-character ID must fit the available row both before and after the job.
+ await call('Emulation.setDeviceMetricsOverride',{width:320,height:800,deviceScaleFactor:1,mobile:false});
+ const checkNameWidth=async expected=>assert.deepEqual(await evaluate(`Array.from(
+  document.querySelectorAll('section[aria-labelledby="fingerprint-title"] .panel li')
+ ).filter(el=>el.textContent.includes(${JSON.stringify(exact64)})).map(el=>el.clientWidth>0 && el.scrollWidth<=el.clientWidth)`),expected);
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(validGo)}],${JSON.stringify(exact64)}));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
  await wait(`document.body.innerText.includes('1 file(s) selected. Ready to fingerprint.')`);
+ await checkNameWidth([true]);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').focus()`);await key('Enter');
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
  assert((await evaluate(`document.body.innerText`)).includes(exact64+': ok'));
+ await checkNameWidth([true,true]);
+ await call('Emulation.clearDeviceMetricsOverride');
  // Drop path uses the same File objects, with no input text decoding by the UI.
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(validGo)}],'drop.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
  await wait(`document.body.innerText.includes('drop.go —')`);

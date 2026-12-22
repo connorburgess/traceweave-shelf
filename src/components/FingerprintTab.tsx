@@ -106,7 +106,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       <p className="section-lead">A fingerprint file (a catalogue) summarises your source files so they can be compared later
         without sharing the files themselves. It does include filenames and fingerprint values.</p>
     </div></div>
-    <div className="panel">
+    <div className="panel" style={{ overflowWrap: "anywhere" }}>
       <label className="field-label" htmlFor="fingerprint-profile">Fingerprint profile</label>
       <select id="fingerprint-profile" className="input" value={profile} disabled={running}
         onChange={e => { invalidate(); setProfile(e.target.value as CompareProfileId); setFiles([]); setResult(null); setError(""); if (input.current) input.current.value = ""; setStatus("Profile changed. Select matching source files."); }}>
