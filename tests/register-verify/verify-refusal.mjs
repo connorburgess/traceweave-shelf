@@ -35,6 +35,10 @@ try{
  verifyButton().props.onClick();render();assert.equal(workers.length,1);assert(lease.busy);
  workers[0].onmessage({data:{result:{twRef:'tw1-test',verification,renderedText:'Record text'}}});render();
  assert(!lease.busy);assert(text(tree).includes(HEADLINE));assertions++;
+ const record=find(n=>n.tag==='details'&&[].concat(n.props.children).some(child=>
+  child?.tag==='summary'&&text(child)==='What the record says (plain text)'));
+ assert(record&&!record.props.open,'record disclosure starts closed');
+ assert.equal(all(record).find(n=>n.tag==='pre')?.props.children,'Record text');assertions++;
  // Another job holds the engine: the second start is refused and changes nothing but a small alert.
  const other=lease.start(()=>new FakeWorker(),{},{phase(){},result(){},error(){}});assert(lease.busy);
  verifyButton().props.onClick();render();

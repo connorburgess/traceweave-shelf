@@ -558,10 +558,7 @@ export function ShelfTab({
                 <div>
                   {/* Collapsed like Register's, so the limits below are the only visible copy on this screen. */}
                   <details className="verification-details verification-record">
-                    <summary>
-                      Record text{" "}
-                      <span className="mono record-code-label">§11 allow-list rendering</span>
-                    </summary>
+                    <summary>What the record says (plain text)</summary>
                     <pre className="render-pre">{inspectedCard.renderedText}</pre>
                     <p className="field-hint">
                       This text was produced when the record was made. Where it says the file

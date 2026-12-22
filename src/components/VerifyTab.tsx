@@ -829,7 +829,7 @@ export function VerifyTab({
                 </>
               )}
               <details className="verification-details verification-record">
-                <summary>Record text (§11)</summary>
+                <summary>What the record says (plain text)</summary>
                 <p className="field-hint">
                   The verifier’s required wording for this record, word for word.
                 </p>

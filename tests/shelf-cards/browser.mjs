@@ -268,6 +268,20 @@ try {
   assert(place.facts['Signing key'].startsWith(first.keyid) && place.facts['Signing key'].includes('your key'));
   assert(await evaluate(`document.querySelector('${'.cards-grid article'}').classList.contains('concrete-card-inspected')`));
   await shot('desktop-details');
+  const record = "document.querySelector('.record-panel details.verification-record')";
+  const summary = `${record}.querySelector('summary')`;
+  assert.equal(await evaluate(`${summary}.textContent`), 'What the record says (plain text)');
+  assert.equal(await evaluate(`${record}.open`), false, 'record starts closed');
+  await click(summary);
+  assert.equal(await evaluate(`${record}.open`), true, 'summary opens the record');
+  const recordText = `${record}.querySelector('pre')`;
+  assert(await evaluate(`${recordText}.checkVisibility()`), 'record text is visible');
+  assert.equal(await evaluate(`${recordText}.textContent`), first.renderedText, 'exact stored text');
+  assert((await evaluate(`${record}.innerText`)).includes(
+    'This text was produced when the record was made. Where it says the file matches, it means the file used at that time; no file is checked on this screen.'
+  ), 'Details explains when the file was checked');
+  await click(summary);
+  assert.equal(await evaluate(`${record}.open`), false, 'summary closes the record');
   await press('Escape');
   await wait(`!document.querySelector('.record-panel')`);
   assert(await evaluate(`document.activeElement === ${moreButton(0)}`), 'focus back on the More button');
