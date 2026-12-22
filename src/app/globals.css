@@ -611,6 +611,22 @@ input[type="file"] {
   max-width: 68ch;
 }
 
+.replay-file {
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+
+.replay-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.replay-file-row .btn { min-height: 2.75rem; white-space: normal; }
+.replay-file-row bdi { white-space: pre-wrap; }
+
 /* Panels & ledger boxes */
 .panel {
   border: 1px solid var(--tw-border);
