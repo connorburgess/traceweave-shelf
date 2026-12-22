@@ -9,6 +9,7 @@ import path from 'node:path';
 import http from 'node:http';
 import cp from 'node:child_process';
 import assert from 'node:assert/strict';
+import { readDownload } from '../support/wait-for-download.mjs';
 
 const root = process.cwd();
 const outDir = process.env.SHELF_RENDER_ROOT || path.join(root, 'out');
@@ -60,6 +61,7 @@ try {
   const pending = new Map();
   const exceptions = [];
   const requests = [];
+  const downloads = [];
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     if (m.id) {
@@ -68,6 +70,7 @@ try {
       if (m.error) p.reject(new Error(JSON.stringify(m.error))); else p.resolve(m.result);
     } else if (m.method === 'Runtime.exceptionThrown') exceptions.push(m.params);
     else if (m.method === 'Network.requestWillBeSent') requests.push(m.params.request.url);
+    else if (m.method.startsWith('Browser.download')) downloads.push(m);
   };
   const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++next;
@@ -130,11 +133,7 @@ try {
   const download = path.join(tmp, 'downloads');
   fs.mkdirSync(download);
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: download, eventsEnabled: true });
-  const waitFile = async (name) => {
-    for (let i = 0; i < 100 && !fs.existsSync(path.join(download, name)); i++) await delay(100);
-    assert(fs.existsSync(path.join(download, name)), `downloaded ${name}; have ${fs.readdirSync(download)}`);
-    return fs.readFileSync(path.join(download, name), 'utf8');
-  };
+  const waitFile = (name) => readDownload(downloads, download, name);
 
   await call('Page.enable');
   await call('Runtime.enable');
