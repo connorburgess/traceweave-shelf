@@ -64,9 +64,28 @@ try {
  await wait(`document.body.innerText.includes('native body digest reproduced')`);
  const button=async text=>evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent===${JSON.stringify(text)}).focus()`);
  const choose=async id=>{const c=recipes.cases.find(x=>x.id===id);await button(c.kind==='control'?c.name:`${c.id} · ${c.name}`);await key('Enter');await wait(`document.body.innerText.includes('native body digest reproduced')`);};
+ const cancelButton=`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Cancel live comparison')`
+ const assertCancel=async busy=>{
+  const state=await evaluate(`(()=>{
+   const b=${cancelButton}
+   if(!b)return 'missing'
+   const rect=b.getBoundingClientRect()
+   if(!b.checkVisibility({visibilityProperty:true,opacityProperty:true})||!rect.width||!rect.height)return 'hidden'
+   return b.matches(':disabled')?'disabled':'available'
+  })()`)
+  assert.equal(state,busy?'available':'hidden','Cancel live comparison')
+ }
  const snapshots=[];
  for(const c of recipes.cases){
   await choose(c.id);
+  await assertCancel(false)
+  if(c.id==='D1'){
+   // Exercise the idle handler before the outcome and byte-for-byte download checks below.
+   await evaluate(`${cancelButton}.click()`)
+   await assertCancel(false)
+   assert((await evaluate('document.body.innerText')).includes('native body digest reproduced'))
+   assert.equal(await evaluate(`document.querySelector('[role="status"]').textContent`),'Live browser result updated.')
+  }
   const e=expected.cases.find(x=>x.id===c.id);
   for(const mode of ['exact','normalized'])assert((await evaluate(`document.querySelector('[data-testid="live-${mode}"]').innerText`)).includes(`${e.modes[mode].outcome.class} / ${e.modes[mode].outcome.code}`));
   if(c.kind==='control')assert((await evaluate('document.body.innerText')).includes('Live self-check: PASS'));
@@ -82,8 +101,24 @@ try {
  await delay(300);if(evidence){const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(evidence,'mobile-d4-dark.png'),Buffer.from(shot.data,'base64'));}
  await call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
  // React textarea edit triggers live update; expectation no longer applies.
+ holdWasm=true
  await evaluate(`(()=>{const t=document.querySelector('#testing-copy');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${JSON.stringify('type Other struct { Flag bool }\n')});t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+ // Settle with keyboard focus on Cancel, then press Enter just too late.
+ for(let i=0;i<150&&!held.length;i++)await delay(100)
+ assert(held.length)
+ await assertCancel(true)
+ await button('Cancel live comparison')
+ const customCopy=await evaluate("document.querySelector('#testing-copy').value")
+ holdWasm=false
+ for(const response of held.splice(0)){
+  if(!response.destroyed)response.setHeader('Content-Type','application/wasm').end(fs.readFileSync(root+'/out/wasm/tw_wasm.wasm'))
+ }
  await wait(`document.body.innerText.includes('Edited/custom inputs: no retained native expectation applies.')`);
+ await assertCancel(false)
+ assert(await evaluate("document.activeElement.matches('[role=status]')"))
+ await key('Enter')
+ assert.equal(await evaluate("document.querySelector('#testing-copy').value"),customCopy)
+ assert(await evaluate("Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download live body')"))
  assert.equal(await evaluate(`document.querySelectorAll('pre img,pre script').length`),0);
  // Instrument and retain real worker callbacks for stale-message injection.
  await evaluate(`(()=>{const W=window.Worker;window.__jobs=[];window.Worker=class extends W{constructor(...args){super(...args);window.__jobs.push(this)}};window.__reads=0;const read=File.prototype.arrayBuffer;File.prototype.arrayBuffer=function(...args){window.__reads++;return read.apply(this,args)}})()`);
@@ -91,14 +126,20 @@ try {
  async function choosePending(id){const c=recipes.cases.find(x=>x.id===id);await button(c.kind==='control'?c.name:`${c.id} · ${c.name}`);await key('Enter');}
  for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
  await evaluate(`window.__saved=window.__jobs.at(-1).onmessage`);
+ await assertCancel(true)
  await button('Cancel live comparison');await key('Enter');await wait(`document.body.innerText.includes('Cancelled.')`);
+ await assertCancel(false)
+ assert(await evaluate("document.activeElement.matches('[role=status]')"))
  await evaluate(`window.__saved({data:{error:'STALE ERROR'}})`);
  holdWasm=false;for(const r of held)if(!r.destroyed)r.end(fs.readFileSync(root+'/out/wasm/tw_wasm.wasm'));
  await delay(300);assert.equal(await evaluate(`document.body.innerText.includes('STALE ERROR')`),false);assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download live body')`),false);
+ await assertCancel(false)
  // Select/drop refusal before reading; a valid dropped source updates live.
  const select=async(selector,files)=>{const doc=await call('DOM.getDocument');const node=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector});await call('DOM.setFileInputFiles',{nodeId:node.nodeId,files});};
  const large=tmp+'/large.go';fs.writeFileSync(large,Buffer.alloc(65537));await select('#testing-file-copy',[large]);await wait(`document.body.innerText.includes('refused before reading')`);assert.equal(await evaluate('window.__reads'),0);
+ await assertCancel(false)
  const invalid=tmp+'/invalid.go';fs.writeFileSync(invalid,Buffer.from([255]));await select('#testing-file-copy',[invalid]);await wait(`!!document.querySelector('[role="alert"]')`);
+ await assertCancel(false)
  await choose('D1');
  const dropped=fs.readFileSync(fixture+'/inputs/D5/transformed.go','utf8');
  await evaluate(`(()=>{const dt=new DataTransfer();dt.items.add(new File([${JSON.stringify(dropped)}],'dropped.go'));document.querySelector('#testing-copy').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt}));})()`);
@@ -108,8 +149,15 @@ try {
  const awaitRecipe=async()=>{for(let i=0;i<100&&heldRecipes.length<2;i++)await delay(30);assert.equal(heldRecipes.length,2);};
  const releaseRecipe=(failure=false)=>{holdRecipe=null;for(const {res,pathname}of heldRecipes.splice(0)){if(!res.destroyed){if(failure)res.writeHead(503).end();else res.end(fs.readFileSync(path.resolve(root,'out','.'+pathname)));}}};
  const hasDownload=()=>evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download live body')`);
- const cancelRecipe=async()=>{await button('Cancel live comparison');await key('Enter');await wait(`document.querySelector('[role="status"]').textContent.includes('Cancelled.')`);assert.equal(await hasDownload(),false);};
- const stayedCancelled=async(count)=>{await delay(1500);assert((await evaluate(`document.querySelector('[role="status"]').textContent`)).includes('Cancelled.'));assert.equal(await hasDownload(),false);assert.equal(await evaluate('window.__jobs.length'),count);assert.equal(await evaluate(`document.querySelector('#testing-copy').disabled`),false);assert.equal(await evaluate(`!!document.querySelector('[role="alert"]')`),false);};
+ const cancelRecipe=async()=>{
+  await assertCancel(true)
+  await button('Cancel live comparison');await key('Enter');await wait(`document.querySelector('[role="status"]').textContent.includes('Cancelled.')`);assert.equal(await hasDownload(),false);
+  await assertCancel(false)
+ };
+ const stayedCancelled=async(count)=>{
+  await delay(1500);assert((await evaluate(`document.querySelector('[role="status"]').textContent`)).includes('Cancelled.'));assert.equal(await hasDownload(),false);assert.equal(await evaluate('window.__jobs.length'),count);assert.equal(await evaluate(`document.querySelector('#testing-copy').disabled`),false);assert.equal(await evaluate(`!!document.querySelector('[role="alert"]')`),false);
+  await assertCancel(false)
+ };
  let beforeJobs=await evaluate('window.__jobs.length');holdRecipe='D2';await choosePending('D2');await awaitRecipe();await cancelRecipe();releaseRecipe();await stayedCancelled(beforeJobs);await choose('D2');
  // Ignore AbortSignal only at this fixture-fetch test seam. Actual HTTP responses
  // still arrive late. A no-op abort seam also leaves signal.aborted false,
