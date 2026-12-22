@@ -60,6 +60,10 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
    assertions++;
   }
   button(startLabel).props.onClick();render();assert(lease.busy);assert.equal(workers.length,1);assert.equal(button(startLabel).props.disabled,true);assertions++;
+  if(name==='FingerprintTab'){
+   assert.equal(button('Choose source files').props.disabled,true);
+   assert.equal(find(n=>n.props?.id==='fingerprint-files').props.disabled,true);
+  }
   workers[0].onmessage({data:{result:value}});render();const staleDownload=button(downloadLabel).props.onClick;staleDownload();assert.equal(downloads,1);assertions++;
   // Downloaded bytes are the engine bytes, unchanged; F2 names Fingerprint downloads after the files.
   assert.deepEqual(saved[0].blob.bytes,value.bytes);

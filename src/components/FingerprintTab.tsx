@@ -62,7 +62,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
     try {
       admitSources(next, profile);
       setFiles(next);
-      setStatus(`${next.length} file(s) selected. Ready to fingerprint.`);
+      setStatus(`${next.length} ${next.length === 1 ? "file" : "files"} selected. Ready to fingerprint.`);
     } catch (err) {
       if (err instanceof SourceNameError) {
         setError(filenameHints(next.map(file => file.name), EXTENSIONS[profile]));
@@ -114,11 +114,20 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       </select>
       <div className="dropzone" style={{ marginTop: "0.85rem", cursor: "default" }} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); if (!running) select(Array.from(e.dataTransfer.files)); }}>
-        <label className="field-label" htmlFor="fingerprint-files">Choose source files, or drop them here</label>
-        <input ref={input} id="fingerprint-files" type="file" multiple accept={EXTENSIONS[profile]}
-          disabled={running} aria-invalid={Array.isArray(error)}
-          aria-describedby={Array.isArray(error) ? "fingerprint-limits fingerprint-names" : "fingerprint-limits"}
+        {/* Reset the picker for repeat selections. The list below holds the accepted files. */}
+        <input ref={input} id="fingerprint-files" hidden type="file" multiple accept={EXTENSIONS[profile]}
+          aria-label="Choose source files" disabled={running} aria-invalid={Array.isArray(error)}
           onChange={e => { select(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+        <div className="fingerprint-picker">
+          <button id="fingerprint-choose" type="button" className="btn" disabled={running}
+            onClick={() => input.current?.click()}
+            aria-describedby={Array.isArray(error)
+              ? "fingerprint-selection fingerprint-drop fingerprint-limits fingerprint-names"
+              : "fingerprint-selection fingerprint-drop fingerprint-limits"}>
+            Choose source files
+          </button>
+          <span id="fingerprint-drop">or drop them here</span>
+        </div>
         <p id="fingerprint-limits" className="field-hint" style={{ marginBottom: 0 }}>
           Use {EXTENSIONS[profile]} files with different, lowercase names and no spaces (for example main{EXTENSIONS[profile]}).
           Up to {FILE_LIMIT} files, 1 MB each. Rename other files first.</p>
@@ -141,6 +150,10 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
           Start with a letter or digit.
         </div>
       )}
+      <p id="fingerprint-selection" className="field-hint">
+        {files.length === 0 ? "No files selected." :
+          `Current selection · ${files.length} ${files.length === 1 ? "file" : "files"}. Choosing again replaces this list.`}
+      </p>
       <ul>{files.map(f => <li key={f.name}>{f.name} — {f.size.toLocaleString("en-US")} bytes</li>)}</ul>
       <p className="field-hint">Files are read in this browser and are not stored. Nothing is downloaded until you choose to.</p>
       <button type="button" className="btn btn-primary" disabled={running || !files.length} onClick={start}>Fingerprint files</button>{" "}
