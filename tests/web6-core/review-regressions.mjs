@@ -13,7 +13,7 @@ const results=[];
 function test(finding,name,fn){try{fn();results.push({finding,name,passed:true});}catch(e){results.push({finding,name,passed:false,error:e.message});}}
 try{
  fs.mkdirSync(path.join(tmp,'lib'));
- for(const name of ['core-admission','core-observation','core-job','fingerprint','report-summary','catalogue-compare','report-replay','wasm'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
+ for(const name of ['core-admission','core-observation','core-job','registration-label','fingerprint','report-summary','catalogue-compare','report-replay','wasm'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
  const vr=load(tmp+'/lib/report-replay.cjs'),cc=load(tmp+'/lib/catalogue-compare.cjs'),{CoreJobLease}=load(tmp+'/lib/core-job.cjs');
  const digest='a'.repeat(64),small=Buffer.from('{}');
  for(const size of [4194304,4194305,8388608,8388609])test('BA-A1','generated boundary '+size,()=>{

@@ -211,6 +211,8 @@ const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').repl
   const regLocal = new Date('2026-12-16T09:30:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   const own = render({ card: { ...baseCard, claimedCreatedAt: '2026-11-25T00:00:00Z' }, signedWithOwnKey: true });
   const ownText = text(own);
+  assert.doesNotMatch(own, /class="[^"]*\bqr-box\b|aria-label="Reference code matrix for /);
+  assert.equal(own.match(/class="concrete-ref"[^>]*>([^<]*)</)?.[1], baseCard.twRef);
   assert(ownText.includes(`Signed with your key · registered ${regLocal}`), ownText);
   assert(ownText.includes('time not proved · not checked here'), 'limits keep their exact words, visible');
   assert(!/class="sr-only"[^>]*>[^<]*time not proved/.test(own), 'limits are not hidden');
@@ -225,6 +227,7 @@ const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').repl
   // Visible buttons, in order; badge, Details and Remove sit in the closed More menu.
   const buttons = [...own.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map((m) => ({ attrs: m[1], label: text(m[2]).trim() }));
   assert.deepEqual(buttons.map((b) => b.label), ['Download record', 'Copy reference', 'Verify', 'More ▾']);
+  assert(buttons[1].attrs.includes(`title="Copy ${baseCard.twRef}, a short reference to this record"`));
   assert(buttons[0].attrs.includes('btn-primary'), 'Download record is the primary action');
   assert(!buttons[1].attrs.includes('btn-primary') && !buttons[2].attrs.includes('btn-primary'));
   assert(buttons[3].attrs.includes('aria-haspopup="menu"') && buttons[3].attrs.includes('aria-expanded="false"'));
@@ -234,7 +237,7 @@ const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').repl
   // Register's unsigned preview still names no key and no date.
   const preview = text(render({ card: baseCard, unsigned: true, showActions: false }));
   assert(preview.includes('Not signed yet') && !preview.includes('Signed') && !preview.includes('registered'), preview);
-  counts.card += 17;
+  counts.card += 20;
 }
 
 // S9: "Back up your key" waits for a key; the specimen tiles are illustrations, not controls.

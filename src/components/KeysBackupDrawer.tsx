@@ -13,7 +13,7 @@ import {
   localBackupDateStamp,
   type RestoredBackupMarker,
 } from "@/lib/card-display";
-import { exportBackupPayload, parseBackupPayload } from "@/lib/storage";
+import { exportBackupPayload, isBackupDataKey, parseBackupPayload } from "@/lib/storage";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { CloseIcon, CopyIcon, DownloadIcon } from "./Icons";
 
@@ -52,6 +52,7 @@ interface KeysBackupDrawerProps {
   cards: ShelfCard[];
   trustedKeys: string[];
   lookbackDays: number;
+  shelfBusy: boolean;
   lastBackupAt: string | null;
   /** The last restore from a backup file here, if any (see backupStatus in card-display). */
   restoredBackup?: RestoredBackupMarker | null;
@@ -71,6 +72,7 @@ export function KeysBackupDrawer({
   cards,
   trustedKeys,
   lookbackDays,
+  shelfBusy,
   lastBackupAt,
   restoredBackup = null,
   onGenerateNewKey,
@@ -87,13 +89,38 @@ export function KeysBackupDrawer({
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [creatingKey, setCreatingKey] = useState(false);
+  const [readingBackup, setReadingBackup] = useState(false);
+  const [reviewKeys, setReviewKeys] = useState<LocalSigningKey[] | null>(null);
+  const [keySaved, setKeySaved] = useState(false);
+  const keyButton = useRef<HTMLButtonElement | null>(null);
+  const cancelRotation = useRef<HTMLButtonElement | null>(null);
   const [trustOpen, setTrustOpen] = useState(false);
+  const [preview, setPreview] = useState<{
+    name: string;
+    payload: ShelfBackupPayload;
+    before: Pick<KeysBackupDrawerProps, "cards" | "keys" | "trustedKeys" | "lookbackDays">;
+  } | null>(null);
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  const importRequest = useRef<symbol | null>(null);
+  const importButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const returnFocusRef = useRef(returnFocusTo);
+
+  // The drawer stays mounted while closed. Shelf loads its data only on page load.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea === window.localStorage && isBackupDataKey(event.key)) {
+        setChangedElsewhere(true);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -109,7 +136,8 @@ export function KeysBackupDrawer({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onCloseRef.current();
+        if (cancelRotation.current) cancelRotation.current.click();
+        else onCloseRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -136,6 +164,11 @@ export function KeysBackupDrawer({
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
+      // A file read can finish after the drawer has closed and reopened.
+      importRequest.current = null;
+      setPreview(null);
+      setReadingBackup(false);
+      setReviewKeys(null);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       const target =
@@ -144,9 +177,46 @@ export function KeysBackupDrawer({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (preview && open) cancelRef.current?.focus();
+  }, [preview, open]);
+
+  const reviewing = reviewKeys === keys;
+  useEffect(() => {
+    if (reviewing) cancelRotation.current?.focus();
+  }, [reviewing]);
+
   if (!open) return null;
 
   const status = backupStatus(lastBackupAt, restoredBackup, cards);
+  const hasActiveKey = keys.some((key) => key.status === "active");
+  const keyBlocked = changedElsewhere
+    ? "Shelf data changed in another tab. Reload before creating a key."
+    : preview
+      ? "Finish reviewing the backup before creating a key."
+      : shelfBusy || readingBackup
+        ? "Wait for Shelf to finish updating before creating a key."
+        : null;
+
+  const dismissRotation = () => {
+    setReviewKeys(null);
+    keyButton.current?.focus();
+  };
+
+  const createKey = async () => {
+    if (creatingKey || keyBlocked || (keys.length > 0 && !reviewing)) return;
+    dismissRotation();
+    setKeyError(null);
+    setCreatingKey(true);
+    try {
+      await onGenerateNewKey();
+      setKeySaved(true);
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "Could not generate or save local key.");
+    } finally {
+      setCreatingKey(false);
+    }
+  };
 
   const handleExportBackup = () => {
     setImportError(null);
@@ -161,6 +231,7 @@ export function KeysBackupDrawer({
     URL.revokeObjectURL(url);
     try {
       onBackupExported(payload.exportedAt);
+      setKeySaved(false);
     } catch (err) {
       setImportError(
         err instanceof Error ? err.message : "Backup exported, but could not record backup timestamp.",
@@ -169,6 +240,12 @@ export function KeysBackupDrawer({
   };
 
   const handleImportFile = async (file: File) => {
+    if (creatingKey) return;
+    setReviewKeys(null);
+    setReadingBackup(false);
+    const request = Symbol();
+    importRequest.current = request;
+    setPreview(null);
     setImportError(null);
     setImportSuccess(null);
     const preReadError = checkFileSizeBeforeRead(file, {
@@ -180,7 +257,9 @@ export function KeysBackupDrawer({
       return;
     }
     try {
+      setReadingBackup(true);
       const text = await file.text();
+      if (request !== importRequest.current) return;
       const postReadError = checkByteLengthAfterRead(utf8ByteLength(text), {
         maxBytes: BACKUP_FILE_LIMIT,
         label: "Backup file",
@@ -189,13 +268,50 @@ export function KeysBackupDrawer({
         setImportError(postReadError);
         return;
       }
-      const payload = parseBackupPayload(text);
+      setPreview({
+        name: file.name,
+        payload: parseBackupPayload(text),
+        before: { cards, keys, trustedKeys, lookbackDays },
+      });
+    } catch (err) {
+      if (request !== importRequest.current) return;
+      setImportError(err instanceof Error ? err.message : "Could not parse backup file.");
+    } finally {
+      if (request === importRequest.current) setReadingBackup(false);
+    }
+  };
+
+  const dismissPreview = () => {
+    setPreview(null);
+    importButtonRef.current?.focus();
+  };
+
+  const shelfChanged = preview && (
+    preview.before.cards !== cards || preview.before.keys !== keys ||
+    preview.before.trustedKeys !== trustedKeys || preview.before.lookbackDays !== lookbackDays
+  );
+  const blockedReason = changedElsewhere
+    ? "Shelf data changed in another tab. Reload this page before importing a backup."
+    : shelfChanged
+      ? "Your Shelf changed. Choose the backup again to review the new counts."
+      : creatingKey || shelfBusy
+        ? "Wait for Shelf to finish updating."
+        : null;
+
+  const confirmImport = () => {
+    if (!preview || blockedReason) return;
+    const { payload } = preview;
+    dismissPreview();
+    setImportError(null);
+    try {
       onImportBackup(payload);
+      setKeySaved(false);
+      setKeyError(null);
       setImportSuccess(
         `Restored ${payload.cards.length} card(s) and ${payload.keys.length} key(s).`,
       );
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : "Could not parse backup file.");
+      setImportError(err instanceof Error ? err.message : "Could not restore backup.");
     }
   };
 
@@ -273,8 +389,6 @@ export function KeysBackupDrawer({
           </div>
           <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--tw-text-muted)" }}>
             Your signing keys and cards are stored in this browser; this application creates no server copy.
-            Exported JSON backups include your signing private keys without encryption.
-            Pasted and sample artifact text retained on cards is also included.
             Export a backup to keep a separate copy or move to another device.
           </p>
           <div className="mono" style={{ fontSize: "0.75rem", color: "var(--tw-text-muted)" }}>
@@ -282,20 +396,49 @@ export function KeysBackupDrawer({
             {status.timestamp && <ShelfTime iso={status.timestamp} />}
             {status.suffix}
           </div>
+          <p
+            id="backup-export-warning"
+            className="panel-muted"
+            style={{
+              margin: 0,
+              padding: "0.75rem",
+              borderInlineStart: "3px solid currentColor",
+              color: "var(--tw-text)",
+              fontSize: "0.86rem",
+            }}
+          >
+            <strong>Exported JSON backups include your signing private keys without encryption.</strong>{" "}
+            Pasted and sample artifact text retained on cards is also included.
+          </p>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleExportBackup}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              aria-describedby="backup-export-warning"
+              disabled={creatingKey}
+              onClick={handleExportBackup}
+            >
               <DownloadIcon size={13} />
               Export JSON backup
             </button>
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => importRef.current?.click()}
+              ref={importButtonRef}
+              disabled={creatingKey}
+              onClick={() => {
+                setReviewKeys(null);
+                setReadingBackup(false);
+                importRequest.current = null;
+                setPreview(null);
+                importRef.current?.click();
+              }}
             >
               Import backup
             </button>
             <input
               ref={importRef}
+              disabled={creatingKey}
               type="file"
               accept=".json,application/json"
               style={{ display: "none" }}
@@ -306,6 +449,12 @@ export function KeysBackupDrawer({
               }}
             />
           </div>
+          {changedElsewhere && (
+            <div role="alert" style={{ fontSize: "0.84rem", color: "var(--tw-mismatch)" }}>
+              Shelf data changed in another tab. Reload this page before exporting so your backup
+              includes the latest data.
+            </div>
+          )}
           <div className="field-hint" style={{ marginTop: 0 }}>
             Backup imports accept JSON files up to{" "}
             <abbr title={`${BACKUP_FILE_LIMIT.toLocaleString("en-US")} bytes`}>
@@ -313,6 +462,74 @@ export function KeysBackupDrawer({
             </abbr>
             .
           </div>
+          {preview && (
+            <section
+              id="backup-import-preview"
+              className="panel-muted"
+              aria-labelledby="backup-preview-title"
+              style={{ padding: "0.85rem", fontSize: "0.86rem" }}
+            >
+              <h3 id="backup-preview-title" style={{ margin: 0, fontSize: "1rem" }}>
+                Review backup
+              </h3>
+              <div style={{ overflowWrap: "anywhere", color: "var(--tw-text-muted)" }}>
+                <bdi>{preview.name}</bdi>
+              </div>
+              <p id="backup-replacement-warning" style={{ margin: "0.65rem 0" }}>
+                <strong>This will replace your Shelf data in this browser.</strong>{" "}
+                Cards and signing keys missing from the backup will be removed.
+                {!blockedReason && " Export your current data first to keep a copy."}
+              </p>
+              <table
+                hidden={changedElsewhere}
+                aria-label="Shelf data before and after import"
+                style={{ width: "100%", textAlign: "end", fontVariantNumeric: "tabular-nums" }}
+              >
+                <thead>
+                  <tr>
+                    <th scope="col" style={{ textAlign: "start" }}>Data</th>
+                    <th scope="col">Now</th>
+                    <th scope="col">Backup</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ["Cards", cards.length, preview.payload.cards.length],
+                    ["Signing keys", keys.length, preview.payload.keys.length],
+                    ["Extra trusted keys", trustedKeys.length, preview.payload.trustedKeys.length],
+                    ["Look-back (days)", lookbackDays, preview.payload.compromiseLookbackDays],
+                  ].map(([label, current, incoming]) => (
+                    <tr key={label}>
+                      <th scope="row" style={{ textAlign: "start", fontWeight: 400 }}>{label}</th>
+                      <td>{current}</td>
+                      <td>{incoming}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {blockedReason && <p id="backup-import-blocked" role="alert">{blockedReason}</p>}
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" }}>
+                <button
+                  type="button"
+                  ref={cancelRef}
+                  className="btn btn-sm"
+                  aria-describedby={blockedReason ? "backup-import-blocked" : "backup-replacement-warning"}
+                  onClick={dismissPreview}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  aria-describedby="backup-replacement-warning"
+                  disabled={!!blockedReason}
+                  onClick={confirmImport}
+                >
+                  Replace Shelf data
+                </button>
+              </div>
+            </section>
+          )}
           {importError && (
             <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
               {importError}
@@ -349,24 +566,73 @@ export function KeysBackupDrawer({
             <button
               type="button"
               className="btn btn-sm"
-              disabled={creatingKey}
-              onClick={async () => {
-                setKeyError(null);
-                setCreatingKey(true);
-                try {
-                  await onGenerateNewKey();
-                } catch (err) {
-                  setKeyError(
-                    err instanceof Error ? err.message : "Could not generate or save local key.",
-                  );
-                } finally {
-                  setCreatingKey(false);
+              ref={keyButton}
+              aria-expanded={keys.length ? reviewing : undefined}
+              aria-disabled={creatingKey || !!keyBlocked}
+              aria-describedby={keyBlocked ? "key-change-blocked" : undefined}
+              onClick={() => {
+                if (creatingKey || keyBlocked) return;
+                if (keys.length === 0) void createKey();
+                else {
+                  setKeyError(null);
+                  setReviewKeys(reviewing ? null : keys);
                 }
               }}
             >
-              {creatingKey ? "Generating…" : keys.length === 0 ? "Generate key" : "Rotate key"}
+              {creatingKey ? "Generating…" : hasActiveKey ? "Rotate key" : "Generate key"}
             </button>
           </div>
+          {keyBlocked && (
+            <p id="key-change-blocked" className="field-hint" role="status">{keyBlocked}</p>
+          )}
+          {reviewing && (
+            <section
+              id="rotate-key-review"
+              role="group"
+              aria-labelledby="rotate-key-title"
+              className="panel-muted"
+              style={{ padding: "0.85rem", fontSize: "0.86rem" }}
+            >
+              <h3 id="rotate-key-title" style={{ margin: 0, fontSize: "1rem" }}>
+                {hasActiveKey ? "Switch signing keys?" : "Create a new signing key?"}
+              </h3>
+              <div id="rotate-key-details">
+                <p>
+                  Once saved, the new key will sign registrations you start in this browser.
+                  Existing cards keep their signatures. This browser keeps and trusts your old keys.
+                </p>
+                <p>
+                  Export a backup before continuing. Export again afterward to include the new key.
+                  Keep both files private. They contain unencrypted private keys.
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  ref={cancelRotation}
+                  aria-describedby="rotate-key-details"
+                  onClick={dismissRotation}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  aria-describedby={keyBlocked ? "key-change-blocked" : "rotate-key-details"}
+                  disabled={!!keyBlocked}
+                  onClick={createKey}
+                >
+                  {hasActiveKey ? "Switch signing keys" : "Create signing key"}
+                </button>
+              </div>
+            </section>
+          )}
+          {keySaved && !changedElsewhere && (
+            <p role="status" className="field-hint">
+              New signing key saved. Export a new backup to include it.
+            </p>
+          )}
           {keyError && (
             <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
               {keyError}

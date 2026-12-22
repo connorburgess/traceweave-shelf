@@ -9,6 +9,7 @@ import path from 'node:path';
 import http from 'node:http';
 import cp from 'node:child_process';
 import assert from 'node:assert/strict';
+import { readDownload } from '../support/wait-for-download.mjs';
 
 const root = process.cwd();
 const outDir = process.env.SHELF_RENDER_ROOT || path.join(root, 'out');
@@ -60,6 +61,7 @@ try {
   const pending = new Map();
   const exceptions = [];
   const requests = [];
+  const downloads = [];
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     if (m.id) {
@@ -68,6 +70,7 @@ try {
       if (m.error) p.reject(new Error(JSON.stringify(m.error))); else p.resolve(m.result);
     } else if (m.method === 'Runtime.exceptionThrown') exceptions.push(m.params);
     else if (m.method === 'Network.requestWillBeSent') requests.push(m.params.request.url);
+    else if (m.method.startsWith('Browser.download')) downloads.push(m);
   };
   const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++next;
@@ -130,11 +133,7 @@ try {
   const download = path.join(tmp, 'downloads');
   fs.mkdirSync(download);
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: download, eventsEnabled: true });
-  const waitFile = async (name) => {
-    for (let i = 0; i < 100 && !fs.existsSync(path.join(download, name)); i++) await delay(100);
-    assert(fs.existsSync(path.join(download, name)), `downloaded ${name}; have ${fs.readdirSync(download)}`);
-    return fs.readFileSync(path.join(download, name), 'utf8');
-  };
+  const waitFile = (name) => readDownload(downloads, download, name);
 
   await call('Page.enable');
   await call('Runtime.enable');
@@ -176,6 +175,41 @@ try {
   await wait(`!!document.querySelector('.first-steps')`);
   assert.equal(await evaluate(`${backupStep}.disabled`), false, 'a key exists after sample cards');
   counts.firstRun++;
+  // K-4. Review the sample key change without generating another key.
+  {
+    const drawer = `document.querySelector('[role="dialog"]')`;
+    const review = `document.querySelector('#rotate-key-review')`;
+    const rotate = button('Rotate key', drawer);
+    const cancel = button('Cancel', review);
+    const openReview = async () => {
+      await click(rotate);
+      await wait(`!!${review} && document.activeElement === ${cancel}`);
+      assert(await evaluate(`${review}.innerText.includes('Export again afterward')`));
+    };
+    await evaluate(`(() => {
+      const read = () => localStorage.getItem('tw_shelf_keys_v1');
+      const original = read();
+      window.sampleKeysUnchanged = () => !!original && read() === original;
+    })()`);
+    await click(keysButton);
+    await wait(`!!${drawer}`);
+    await openReview();
+    await key('Escape');
+    await wait(`!!${drawer} && !${review} && document.activeElement === ${rotate}`);
+    await openReview();
+    await click(cancel);
+    await wait(`!!${drawer} && !${review} && document.activeElement === ${rotate}`);
+    await openReview();
+    await click(`${drawer}.querySelector('[aria-label="Close drawer"]')`);
+    await wait(`!${drawer}`);
+    await click(keysButton);
+    await wait(`!!${drawer} && !${review}`);
+    assert(await evaluate('window.sampleKeysUnchanged()'));
+    await evaluate('delete window.sampleKeysUnchanged');
+    await key('Escape');
+    await wait(`!${drawer}`);
+  }
+
 
   // Cards with distinct, made-up dates and titles (stored card fields only; bundles untouched).
   await click(`Array.from(document.querySelectorAll('.landing button')).find(b => b.textContent.includes('explore sample cards'))`);
@@ -286,6 +320,20 @@ try {
   assert(place.facts['Signing key'].startsWith(first.keyid) && place.facts['Signing key'].includes('your key'));
   assert(await evaluate(`document.querySelector('${'.cards-grid article'}').classList.contains('concrete-card-inspected')`));
   await shot('desktop-details');
+  const record = "document.querySelector('.record-panel details.verification-record')";
+  const summary = `${record}.querySelector('summary')`;
+  assert.equal(await evaluate(`${summary}.textContent`), 'What the record says (plain text)');
+  assert.equal(await evaluate(`${record}.open`), false, 'record starts closed');
+  await click(summary);
+  assert.equal(await evaluate(`${record}.open`), true, 'summary opens the record');
+  const recordText = `${record}.querySelector('pre')`;
+  assert(await evaluate(`${recordText}.checkVisibility()`), 'record text is visible');
+  assert.equal(await evaluate(`${recordText}.textContent`), first.renderedText, 'exact stored text');
+  assert((await evaluate(`${record}.innerText`)).includes(
+    'This text was produced when the record was made. Where it says the file matches, it means the file used at that time; no file is checked on this screen.'
+  ), 'Details explains when the file was checked');
+  await click(summary);
+  assert.equal(await evaluate(`${record}.open`), false, 'summary closes the record');
   await press('Escape');
   await wait(`!document.querySelector('.record-panel')`);
   assert(await evaluate(`document.activeElement === ${moreButton(0)}`), 'focus back on the More button');
@@ -366,11 +414,51 @@ try {
   await click(keysButton);
   await wait(`!!document.querySelector('[role="dialog"]')`);
   assert((await evaluate(`document.querySelector('[role="dialog"]').innerText`)).includes('No backup exported from this browser yet.'));
-  const { root } = await call('DOM.getDocument', { depth: -1, pierce: true });
-  const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '[role="dialog"] input[type=file]' });
-  await call('DOM.setFileInputFiles', { nodeId, files: [path.join(tmp, 'made-up-backup.json')] });
+  const emptyFile = path.join(tmp, 'empty-backup.json');
+  fs.writeFileSync(emptyFile, JSON.stringify({ backupVersion: 'traceweave-shelf-backup-v1', exportedAt: '2026-12-01T10:00:00Z', keys: [], cards: [] }));
+  const preview = `document.querySelector('#backup-import-preview')`;
+  const chooseBackup = async (file) => {
+    const { root } = await call('DOM.getDocument', { depth: -1, pierce: true });
+    const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '[role="dialog"] input[type=file]' });
+    await call('DOM.setFileInputFiles', { nodeId, files: [file] });
+    await wait(`${preview} && document.activeElement === ${button('Cancel', preview)}`);
+  };
+  await evaluate(`(() => {
+    const names = ['keys', 'cards', 'trusted_keys', 'lookback_days', 'restored_backup'];
+    const read = name => localStorage.getItem('tw_shelf_' + name + '_v1');
+    const initial = names.map(read);
+    window.restoreUnchanged = () => names.every((name, i) => read(name) === initial[i]);
+  })()`);
+  // Even an empty backup could remove everything. Choosing it must be reversible.
+  await chooseBackup(emptyFile);
+  assert.deepEqual(await evaluate(`Array.from(${preview}.querySelectorAll('tbody tr:first-child td'), c => c.textContent)`), ['3', '0']);
+  assert(await evaluate('window.restoreUnchanged()'));
+  await press('Enter');
+  await wait(`!${preview} && document.activeElement === ${button('Import backup')}`);
+  assert(await evaluate('window.restoreUnchanged()'));
+  await chooseBackup(emptyFile);
+  await key('Escape');
+  await wait(`!document.querySelector('[role="dialog"]')`);
+  await click(keysButton);
+  await wait(`!!document.querySelector('[role="dialog"]')`);
+  assert(await evaluate(`!${preview} && window.restoreUnchanged()`));
+
+  // A storage notification from another tab invalidates the old counts until reload.
+  await chooseBackup(emptyFile);
+  await evaluate(`window.dispatchEvent(new StorageEvent('storage', { key: 'tw_shelf_keys_v1', storageArea: localStorage }))`);
+  await wait(`${button('Replace Shelf data', preview)}?.disabled`);
+  assert(await evaluate(`document.querySelector('[role="dialog"]').innerText.includes('Reload this page before exporting')`));
+  assert(await evaluate('window.restoreUnchanged()'));
+  await load(origin + '/');
+  await click(keysButton);
+  await wait(`!!document.querySelector('[role="dialog"]')`);
+  await chooseBackup(path.join(tmp, 'made-up-backup.json'));
+  assert.deepEqual(await evaluate(`Array.from(${preview}.querySelectorAll('tbody tr:first-child td'), c => c.textContent)`), ['3', '4']);
+  assert.equal(JSON.parse(await stored()).length, 3);
+  await click(button('Replace Shelf data', preview));
   await checkRestored('. No cards added since.');
   assert(!(await evaluate(`document.querySelector('[role="dialog"]').innerText`)).includes('No backup exported'));
+  assert.equal(await stored(), fullBefore, 'the confirmed backup replaces the current cards');
   await shot('desktop-restored');
   await key('Escape');
   await wait(`!document.querySelector('[role="dialog"]')`);

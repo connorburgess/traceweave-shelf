@@ -20,6 +20,13 @@ export interface FingerprintOutput {
   outcomes: Array<{ id: string; code: string }>;
 }
 
+/** Lets the picker explain filename errors without parsing worker messages. */
+export class SourceNameError extends Error {}
+
+export function isSourceName(name: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name);
+}
+
 export function admitSources(files: readonly SourceMetadata[], profile: CompareProfileId): string {
   if (!Object.hasOwn(COMPARE_PROFILES, profile)) throw new Error("Unsupported extraction profile.");
   if (!files.length) throw new Error("Select at least one supported source file.");
@@ -28,8 +35,8 @@ export function admitSources(files: readonly SourceMetadata[], profile: CompareP
   const names = new Set<string>();
 
   for (const file of files) {
-    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(file.name)) {
-      throw new Error("Rename the file before selecting it: catalogue IDs must be 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Filenames are used unchanged.");
+    if (!isSourceName(file.name)) {
+      throw new SourceNameError("Rename the file before selecting it: catalogue IDs must be 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Filenames are used unchanged.");
     }
     if (names.has(file.name)) throw new Error(`Duplicate filename: ${file.name}. Rename one file before selecting it.`);
     names.add(file.name);
