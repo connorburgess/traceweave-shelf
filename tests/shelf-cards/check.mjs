@@ -126,11 +126,69 @@ const baseCard = {
   counts.sort += 4;
 }
 
+// K-1. Generated instants follow the local clock. Date-only claims keep their day.
+{
+  const previousTZ = process.env.TZ;
+  const fields = value => value.match(/[A-Za-z]+|\d+/g)?.map(part => /^\d+$/.test(part) ? Number(part) : part);
+  try {
+    for (const [zone, iso, stamp, expected] of [
+      ['America/Los_Angeles', '2028-01-01T00:00:00Z', '2027-12-31', [31, 'Dec', 2027, 16, 0]],
+      ['America/Los_Angeles', '2026-03-08T10:00:00Z', '2026-03-08', [8, 'Mar', 2026, 3, 0]],
+      ['Asia/Bangkok', '2027-12-31T16:59:59Z', '2027-12-31', [31, 'Dec', 2027, 23, 59]],
+      ['Asia/Bangkok', '2027-12-31T17:00:00Z', '2028-01-01', [1, 'Jan', 2028, 0, 0]],
+      ['Asia/Bangkok', '2028-02-29T03:07:42.123Z', '2028-02-29', [29, 'Feb', 2028, 10, 7]],
+    ]) {
+      process.env.TZ = zone;
+      assert.equal(display.localBackupDateStamp(iso), stamp, iso);
+      assert.deepEqual(fields(display.formatShelfTime(iso, 'en-GB')), expected, iso);
+      counts.dates += 2;
+    }
+
+    for (const iso of ['bad', '2027-02-29T01:00:00Z', '2028-04-31T01:00:00Z',
+      '2028-02-29', '2028-02-29T03:07:42', '2028-02-29T25:00:00Z']) {
+      assert.equal(display.formatShelfTime(iso), null, iso);
+      counts.dates += 1;
+    }
+
+    process.env.TZ = 'America/Los_Angeles';
+    assert.deepEqual(fields(display.formatClaimedDate('2028-01-01T00:00:00Z', 'en-GB')), [1, 'Jan', 2028]);
+    assert.deepEqual(fields(display.formatClaimedDate('2028-01-01T00:01:00Z', 'en-GB')), [31, 'Dec', 2027]);
+    counts.dates += 2;
+  } finally {
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+}
+
+// Imported instants retain the original value. Keep ambiguous or overly precise text raw.
+{
+  const { KeysBackupDrawer } = loadSrc('components/KeysBackupDrawer.tsx');
+  const renderDrawer = (createdAt) => renderToStaticMarkup(React.createElement(KeysBackupDrawer, {
+    open: true, keys: [{ label: 'Example', keySha256: 'a'.repeat(64), createdAt }],
+    cards: [], trustedKeys: [], lookbackDays: 30, lastBackupAt: '2028-01-01T00:00:00Z',
+  }));
+  const iso = '2028-01-01T00:30:00.125+01:00';
+  const html = renderDrawer(iso);
+  assert(html.includes('title="2027-12-31T23:30:00.125Z"'));
+  assert(html.includes(iso));
+  assert(html.includes(display.formatShelfTime(iso)));
+  assert(html.includes('title="2028-01-01T00:00:00Z"'));
+  assert(html.includes(display.formatShelfTime('2028-01-01T00:00:00Z')));
+  for (const raw of ['2027-02-29T00:00:00Z', '2028-01-01T00:30:00.123456+01:00']) {
+    assert.equal(display.formatShelfTime(raw), null);
+    assert(renderDrawer(raw).includes('>' + raw + '</span>'));
+  }
+  counts.dates += 9;
+}
+
 // S10: a restore counts as backed up until cards are added after it.
 {
   const marker = { restoredAt: '2026-12-10T12:00:00Z', backupExportedAt: '2026-12-01T10:00:00Z', cardIds: ['r1', 'r2'] };
   const r1 = { ...baseCard, id: 'r1' }, r2 = { ...baseCard, id: 'r2' };
-  const status = display.backupStatusText;
+  const status = (...args) => {
+    const { prefix, timestamp, suffix } = display.backupStatus(...args);
+    return prefix + (timestamp ?? '') + suffix;
+  };
   assert.equal(status(null, null, [r1]), 'No backup exported from this browser yet.');
   assert.equal(status(null, marker, [r1, r2]), 'Restored from a backup exported 2026-12-01T10:00:00Z. No cards added since.');
   assert.equal(status(null, marker, [r1, { ...baseCard, id: 'sample', isSample: true }]), 'Restored from a backup exported 2026-12-01T10:00:00Z. No cards added since.');
@@ -139,7 +197,8 @@ const baseCard = {
   assert.equal(status('2026-12-05T00:00:00Z', marker, [{ ...baseCard, id: 'new' }]), 'Restored from a backup exported 2026-12-01T10:00:00Z. 1 card added since is not in a backup yet.', 'an export before the restore does not cover it');
   assert.equal(status('2026-12-11T00:00:00Z', marker, [{ ...baseCard, id: 'new' }]), 'Last backup exported: 2026-12-11T00:00:00Z');
   assert.equal(status('2026-12-11T00:00:00Z', null, []), 'Last backup exported: 2026-12-11T00:00:00Z');
-  counts.backup += 8;
+  assert.equal(status(marker.restoredAt, marker, [r1]), 'Last backup exported: 2026-12-10T12:00:00Z');
+  counts.backup += 9;
 }
 
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ');
