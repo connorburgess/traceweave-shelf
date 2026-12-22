@@ -24,6 +24,12 @@ const STORAGE_KEYS = {
   restoredBackup: "tw_shelf_restored_backup_v1",
 } as const;
 
+/** A null storage event key means another document cleared storage. */
+export function isBackupDataKey(key: string | null): boolean {
+  return key === null || key === STORAGE_KEYS.keys || key === STORAGE_KEYS.cards ||
+    key === STORAGE_KEYS.trustedKeys || key === STORAGE_KEYS.lookbackDays;
+}
+
 export function loadStoredCards(): ShelfCard[] {
   if (typeof window === "undefined") return [];
   try {

@@ -90,8 +90,10 @@ try{
  // After signing: saved notice, back-up prompt, one limits block, record text kept but collapsed.
  assert(txt(tree).includes('Saved to your Shelf'));assert.equal(find(n=>n.props?.card&&'unsigned' in n.props).props.unsigned,false);assert(find(n=>n.tag==='button'&&txt(n).trim()==='View on Shelf'));assert(txt(tree).includes('Back up your key.'));
  assert(!find(n=>n.tag==='button'&&/bundle\.json|HTML embed|Open in Verify/.test(txt(n))),'success area repeats no card action');
- const recordDetails=find(n=>n.tag==='details'&&txt(n).includes('Record text'));assert(recordDetails);assert(!recordDetails.props.open);assert(txt(recordDetails).includes(recordText));
+ const recordDetails=find(n=>n.tag==='details'&&txt(n).includes('What the record says (plain text)'));assert(recordDetails);assert(!recordDetails.props.open);assert(txt(recordDetails).includes(recordText));
  limitsOnce('Register after signing');lastBackupAt='2026-12-01T00:00:00Z';render();assert(!txt(tree).includes('Back up your key.'));lastBackupAt=null;counts.component++;
+ // Edit title so input is changed after signing, then verify concurrent submit guard.
+ byId('reg-title').props.onChange({target:{value:'Updated Title'}});render();
  let release;pendingKey=new Promise(resolve=>{release=resolve;});const submit=find(n=>n.tag==='form').props.onSubmit,callsBefore=ensureCalls;
  const first=submit({preventDefault(){}});const duplicate=submit({preventDefault(){}});render();assert.equal(ensureCalls,callsBefore+1);assert.equal(find(n=>n.tag==='fieldset').props.disabled,true);release(publicTestKey());await first;await duplicate;pendingKey=null;render();assert.equal(created.length,2);assert.equal(find(n=>n.tag==='fieldset').props.disabled,false);counts.component++;
  // The file name in the record is pre-filled from the picked file and stays editable.

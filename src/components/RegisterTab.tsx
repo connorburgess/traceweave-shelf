@@ -30,9 +30,13 @@ import { LimitsBlock } from "./LimitsBlock";
 interface RegisterTabProps {
   activeKey: LocalSigningKey | null;
   policy: VerifierPolicy;
+  /** Existing Shelf cards, used to warn before re-signing identical bytes. */
+  cards?: ShelfCard[];
   onEnsureKey: () => Promise<LocalSigningKey>;
   onCardCreated: (card: ShelfCard) => void;
   onVerifyCard: (card: ShelfCard) => void;
+  /** Prevent a backup replacement while this registration may still save a card. */
+  onSigningChange?: (pending: boolean) => void;
   /** Optional: switch to the Shelf tab. Without it, the Shelf tab button is used. */
   onViewShelf?: () => void;
   /** Optional: open Keys & Backup. Without it, the prompt names the button instead. */
@@ -58,6 +62,31 @@ function labelFromTitle(title: string): string {
   return title.trim() ? suggestSubjectLabel(`${title.trim()}.txt`) : "statement.txt";
 }
 
+/** First non-empty line of pasted text, trimmed and capped for a suggested title. */
+export function suggestTitleFromText(text: string): string {
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return "";
+  return firstLine.length > 72 ? `${firstLine.slice(0, 71).trimEnd()}…` : firstLine;
+}
+
+function formatRegisteredDate(iso: string | undefined): string {
+  if (!iso) return "an earlier date";
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return "an earlier date";
+  return new Date(time).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function shortTwRef(twRef: string): string {
+  return twRef.length > 12 ? `${twRef.slice(0, 12)}…` : twRef;
+}
+
 const AI_TOOL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const AI_TOOL_MESSAGE =
   "AI tool identifier must start with a letter or digit and use only letters, digits, '.', '_', '+', or '-' (max 64 chars).";
@@ -70,9 +99,11 @@ function hasBadInput(el: HTMLInputElement | null | undefined): boolean {
 export function RegisterTab({
   activeKey,
   policy,
+  cards,
   onEnsureKey,
   onCardCreated,
   onVerifyCard,
+  onSigningChange,
   onViewShelf,
   onOpenKeys,
 }: RegisterTabProps) {
@@ -84,6 +115,7 @@ export function RegisterTab({
   const [fileBytes, setFileBytes] = useState<Uint8Array | null>(null);
   const [textInput, setTextInput] = useState("");
   const [title, setTitle] = useState("");
+  const [titleEdited, setTitleEdited] = useState(false);
   const [subjectName, setSubjectName] = useState("");
   const [mediaCategory, setMediaCategory] = useState<MediaCategory>("writing");
   const [aiDeclared, setAiDeclared] = useState<AiUseDeclared>("none");
@@ -100,6 +132,7 @@ export function RegisterTab({
   const [signing, setSigning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdCard, setCreatedCard] = useState<ShelfCard | null>(null);
+  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   // True once the person types in the label; until then it follows the file or title.
   const [subjectEdited, setSubjectEdited] = useState(false);
   const fileRead = useRef(0);
@@ -126,8 +159,7 @@ export function RegisterTab({
   const aiToolError =
     aiToolAllowed && aiTool.trim() && !AI_TOOL_PATTERN.test(aiTool.trim()) ? AI_TOOL_MESSAGE : null;
 
-  const clearCreated = () => {
-    if (signingGuard.current) return;
+  const resetCreatedDateState = () => {
     // A half-typed native value reads as "", so React would not reset it; clear the elements too.
     if (createdDateRef.current) createdDateRef.current.value = "";
     if (createdTimeRef.current) createdTimeRef.current.value = "";
@@ -135,8 +167,39 @@ export function RegisterTab({
     setCreatedTime("");
     setCreatedPartial({ date: false, time: false });
     setCreatedTouched(false);
+  };
+
+  const clearCreated = () => {
+    if (signingGuard.current) return;
+    resetCreatedDateState();
+    setCreatedCard(null);
     setError(null);
     createdDateRef.current?.focus();
+  };
+
+  const resetForm = () => {
+    if (signingGuard.current) return;
+    fileRead.current++;
+    fileReadPending.current = false;
+    setReadingFile(false);
+    setFileBytes(null);
+    setOriginalFilename("");
+    setTextInput("");
+    setTitle("");
+    setTitleEdited(false);
+    setSubjectName(inputMode === "text" ? "statement.txt" : "");
+    setSuggestedLabel(null);
+    setSubjectTouched(false);
+    setSubjectEdited(false);
+    setMediaCategory("writing");
+    setAiDeclared("none");
+    setAiTool("");
+    setAiToolTouched(false);
+    resetCreatedDateState();
+    setLiveSha256("");
+    setError(null);
+    setCreatedCard(null);
+    setConfirmDuplicate(false);
   };
 
   useEffect(() => () => { fileRead.current++; }, []);
@@ -166,10 +229,16 @@ export function RegisterTab({
 
   const displayedSha256 = activeBytes && activeBytes.byteLength > 0 ? liveSha256 : "";
 
+  const duplicateCard = useMemo(() => {
+    if (!displayedSha256 || !cards?.length) return null;
+    return cards.find((c) => !c.isSample && c.artifactSha256 === displayedSha256) ?? null;
+  }, [displayedSha256, cards]);
+
   const handleFileSelected = async (file: File) => {
     if (signingGuard.current) return;
     setError(null);
     setCreatedCard(null);
+    setConfirmDuplicate(false);
     const generation = ++fileRead.current;
     if (typeof file.size === "number") {
       if (!Number.isSafeInteger(file.size) || file.size < 0) {
@@ -229,8 +298,13 @@ export function RegisterTab({
       setSuggestedLabel(suggestion !== file.name ? suggestion : null);
       setSubjectTouched(false);
       setSubjectEdited(false);
-      if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, "") || file.name);
+      setTitle(file.name.replace(/\.[^.]+$/, "") || file.name);
+      setTitleEdited(false);
       setMediaCategory(inferMediaCategory(file.name, file.type));
+      setAiDeclared("none");
+      setAiTool("");
+      setAiToolTouched(false);
+      resetCreatedDateState();
     } catch {
       if (generation === fileRead.current && !signingGuard.current) setError("Could not read this file. Select it again before signing.");
     } finally {
@@ -265,10 +339,10 @@ export function RegisterTab({
         : { declared: aiDeclared, tool: aiTool.trim() || undefined };
     return {
       id: "preview",
-      twRef: "tw1-PREVIEW000000000000000000",
+      twRef: "",
       title: title.trim() || "Untitled work",
       subjectName:
-        subjectName.trim() || (inputMode === "text" ? "draft.txt" : "artifact.bin"),
+        subjectName.trim() || (inputMode === "text" ? "statement.txt" : "artifact.bin"),
       mediaCategory,
       contentKind: mediaCategoryToContentKind(mediaCategory),
       artifactSha256: displayedSha256 || "0".repeat(64),
@@ -308,12 +382,17 @@ export function RegisterTab({
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (signingGuard.current) return;
+    if (createdCard) return;
     setError(null);
 
     // Also cover a read started before React commits the next render.
     if (fileReadPending.current) return;
     if (!activeBytes || activeBytes.byteLength === 0) {
-      setError("Drop a file or paste text before signing.");
+      setError("Add a file or paste text to sign.");
+      return;
+    }
+    if (duplicateCard && !confirmDuplicate) {
+      setError("These exact bytes are already on your Shelf. Confirm \"Sign again anyway\" to sign another record.");
       return;
     }
     if (inputMode === "text" && activeBytes.byteLength > REGISTER_TEXT_LIMIT) {
@@ -370,6 +449,7 @@ export function RegisterTab({
     signingGuard.current = true;
     setIsDragging(false);
     setSigning(true);
+    onSigningChange?.(true);
     try {
       const key = await onEnsureKey();
       const { bundle, artifactSha256 } = await createSignedRegistrationBundle({
@@ -414,11 +494,13 @@ export function RegisterTab({
 
       onCardCreated(card);
       setCreatedCard(card);
+      setConfirmDuplicate(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Local signing failed.");
     } finally {
       signingGuard.current = false;
       setSigning(false);
+      onSigningChange?.(false);
     }
   };
 
@@ -429,6 +511,20 @@ export function RegisterTab({
     if (onViewShelf) onViewShelf();
     else document.getElementById("tab-shelf")?.click();
   };
+
+  const openKeys = () => {
+    if (onOpenKeys) onOpenKeys();
+    else if (typeof document !== "undefined") {
+      const btn = Array.from(document.querySelectorAll("header button")).find((b) =>
+        b.textContent?.includes("Keys & Backup"),
+      ) as HTMLButtonElement | undefined;
+      btn?.click();
+    }
+  };
+
+  const hasInput = Boolean(activeBytes && activeBytes.byteLength > 0);
+  const duplicateBlocked = Boolean(duplicateCard && !createdCard && !confirmDuplicate);
+  const signDisabled = Boolean(createdCard) || signing || readingFile || !hasInput || duplicateBlocked;
 
   return (
     <div>
@@ -467,6 +563,7 @@ export function RegisterTab({
                 if (signingGuard.current) return;
                 setInputMode("file");
                 setCreatedCard(null);
+                setConfirmDuplicate(false);
                 // Paste text may have replaced the label; restore the loaded file's unless the user edited it.
                 if (!subjectEdited && fileBytes && originalFilename) setSubjectName(suggestSubjectLabel(originalFilename));
               }}
@@ -484,6 +581,7 @@ export function RegisterTab({
                 setReadingFile(false);
                 setInputMode("text");
                 setCreatedCard(null);
+                setConfirmDuplicate(false);
                 if (!subjectName || !subjectEdited) setSubjectName(labelFromTitle(title));
               }}
             >
@@ -497,6 +595,8 @@ export function RegisterTab({
                 onClick={() => {
                   if (signingGuard.current) return;
                   setTextInput(DEFAULT_SAMPLE_TEXT);
+                  setCreatedCard(null);
+                  setConfirmDuplicate(false);
                   if (!title) setTitle("Archival Note");
                   // Keep a name the user typed, and one that follows a title they already gave.
                   if (!subjectName || !subjectEdited) setSubjectName(labelFromTitle(title || "Archival Note"));
@@ -549,7 +649,12 @@ export function RegisterTab({
                 <div style={{ fontWeight: 500, fontSize: "0.92rem" }}>
                   {readingFile ? "Reading selected file…" : fileBytes
                     ? `${originalFilename} (${formatSize(fileBytes.byteLength)})`
-                    : "Drop any file here, or click to select"}
+                    : (
+                      <>
+                        <span className="dropzone-prompt-fine">Drop any file here, or click to select</span>
+                        <span className="dropzone-prompt-coarse">Choose a file</span>
+                      </>
+                    )}
                 </div>
                 <div className="field-hint" style={{ marginTop: "0.35rem" }}>
                   Any file: code, writing, images, audio, PDFs or archives, up to{" "}
@@ -570,8 +675,16 @@ export function RegisterTab({
                 value={textInput}
                 onChange={(e) => {
                   if (signingGuard.current) return;
-                  setTextInput(e.target.value);
+                  const nextText = e.target.value;
+                  setTextInput(nextText);
                   setCreatedCard(null);
+                  setConfirmDuplicate(false);
+                  if (!titleEdited) {
+                    setTitle(suggestTitleFromText(nextText));
+                  }
+                  if (!subjectName && !subjectEdited) {
+                    setSubjectName("statement.txt");
+                  }
                 }}
                 placeholder="Paste or type the text to register…"
               />
@@ -613,11 +726,13 @@ export function RegisterTab({
                 value={title}
                 onChange={(e) => {
                   if (signingGuard.current) return;
-                  setTitle(e.target.value);
+                  const nextTitle = e.target.value;
+                  setTitle(nextTitle);
+                  setTitleEdited(nextTitle.trim().length > 0);
+                  setCreatedCard(null);
                   // Pasted text has no file name: follow the title until the label is edited.
                   if (inputMode === "text" && !subjectEdited) {
-                    setSubjectName(labelFromTitle(e.target.value));
-                    setCreatedCard(null);
+                    setSubjectName(labelFromTitle(nextTitle));
                   }
                 }}
               />
@@ -666,7 +781,11 @@ export function RegisterTab({
                 id="reg-medium"
                 className="select"
                 value={mediaCategory}
-                onChange={(e) => !signingGuard.current && setMediaCategory(e.target.value as MediaCategory)}
+                onChange={(e) => {
+                  if (signingGuard.current) return;
+                  setMediaCategory(e.target.value as MediaCategory);
+                  setCreatedCard(null);
+                }}
               >
                 <option value="code">Code / Repository</option>
                 <option value="writing">Writing / Document</option>
@@ -683,7 +802,11 @@ export function RegisterTab({
                 id="reg-ai"
                 className="select"
                 value={aiDeclared}
-                onChange={(e) => !signingGuard.current && setAiDeclared(e.target.value as AiUseDeclared)}
+                onChange={(e) => {
+                  if (signingGuard.current) return;
+                  setAiDeclared(e.target.value as AiUseDeclared);
+                  setCreatedCard(null);
+                }}
               >
                 <option value="none">Not specified</option>
                 <option value="no-generative-ai">No generative AI</option>
@@ -708,7 +831,11 @@ export function RegisterTab({
                 aria-invalid={aiToolTouched && Boolean(aiToolError)}
                 onBlur={() => { if (!signingGuard.current) setAiToolTouched(true); }}
                 value={aiTool}
-                onChange={(e) => !signingGuard.current && setAiTool(e.target.value)}
+                onChange={(e) => {
+                  if (signingGuard.current) return;
+                  setAiTool(e.target.value);
+                  setCreatedCard(null);
+                }}
               />
               <span id="reg-ai-tool-hint" className="field-hint">
                 Single token using letters, digits, <span className="mono">. _ + -</span> (no spaces).
@@ -742,6 +869,7 @@ export function RegisterTab({
                     const partial = hasBadInput(e.target);
                     setCreatedDate(value);
                     setCreatedPartial((p) => ({ ...p, date: partial }));
+                    setCreatedCard(null);
                     // Removing the date removes the time with it.
                     if (!value && !partial) {
                       setCreatedTime("");
@@ -752,7 +880,16 @@ export function RegisterTab({
                     if (signingGuard.current) return;
                     const partial = hasBadInput(e.target);
                     setCreatedPartial((p) => ({ ...p, date: partial }));
-                    if (partial) setCreatedTouched(true);
+                    if (partial) {
+                      setCreatedTouched(true);
+                      setCreatedCard(null);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (signingGuard.current) return;
+                    if (e.key.length === 1 || e.key === "Backspace" || e.key === "Delete") {
+                      setCreatedCard(null);
+                    }
                   }}
                 />
               </div>
@@ -771,12 +908,22 @@ export function RegisterTab({
                       if (signingGuard.current) return;
                       setCreatedTime(e.target.value);
                       setCreatedPartial((p) => ({ ...p, time: hasBadInput(e.target) }));
+                      setCreatedCard(null);
                     }}
                     onBlur={(e) => {
                       if (signingGuard.current) return;
                       const partial = hasBadInput(e.target);
                       setCreatedPartial((p) => ({ ...p, time: partial }));
-                      if (partial) setCreatedTouched(true);
+                      if (partial) {
+                        setCreatedTouched(true);
+                        setCreatedCard(null);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (signingGuard.current) return;
+                      if (e.key.length === 1 || e.key === "Backspace" || e.key === "Delete") {
+                        setCreatedCard(null);
+                      }
                     }}
                   />
                 </div>
@@ -794,6 +941,41 @@ export function RegisterTab({
                 : createdError ? null : "Leave it empty to make no claim about when you made it."}
             </p>
           </div>
+
+          {duplicateCard && !createdCard && (
+            <div
+              role="status"
+              className="duplicate-warning"
+              style={{
+                marginTop: "0.9rem",
+                padding: "0.7rem 0.85rem",
+                border: "1px solid var(--tw-border-strong)",
+                borderRadius: "var(--tw-radius-md)",
+                background: "var(--tw-surface)",
+                fontSize: "0.84rem",
+              }}
+            >
+              <p style={{ margin: "0 0 0.5rem" }}>
+                You registered these exact bytes on {formatRegisteredDate(duplicateCard.registeredAt)} (
+                <span className="mono" title={duplicateCard.twRef}>
+                  {shortTwRef(duplicateCard.twRef)}
+                </span>
+                ). Sign again anyway?
+              </p>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", cursor: "pointer", fontWeight: 500 }}>
+                <input
+                  id="reg-confirm-duplicate"
+                  type="checkbox"
+                  checked={confirmDuplicate}
+                  onChange={(e) => {
+                    if (signingGuard.current) return;
+                    setConfirmDuplicate(e.target.checked);
+                  }}
+                />
+                Sign again anyway
+              </label>
+            </div>
+          )}
 
           {error && (
             <div
@@ -824,17 +1006,68 @@ export function RegisterTab({
               flexWrap: "wrap",
             }}
           >
-            <span className="mono" style={{ fontSize: "0.75rem", color: "var(--tw-text-muted)" }}>
-              {activeKey ? `Signing key: ${activeKey.keyid}` : "Shelf creates a signing key in this browser when you sign"}
+            <span style={{ fontSize: "0.8rem", color: "var(--tw-text-muted)" }}>
+              {activeKey ? (
+                <>
+                  Signed with your browser key (
+                  <span className="mono" title={activeKey.keyid}>
+                    {activeKey.keyid.slice(0, 4)}…
+                  </span>
+                  ) ·{" "}
+                  <button
+                    type="button"
+                    className="inline-link-btn"
+                    onClick={() => {
+                      if (signingGuard.current) return;
+                      openKeys();
+                    }}
+                  >
+                    Keys &amp; Backup
+                  </button>
+                </>
+              ) : (
+                <>
+                  Shelf creates a signing key in this browser when you sign ·{" "}
+                  <button
+                    type="button"
+                    className="inline-link-btn"
+                    onClick={() => {
+                      if (signingGuard.current) return;
+                      openKeys();
+                    }}
+                  >
+                    Keys &amp; Backup
+                  </button>
+                </>
+              )}
             </span>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={signing || readingFile || !activeBytes || activeBytes.byteLength === 0}
-            >
-              {signing ? "Signing locally…" : "Sign & save to Shelf"}
-              <ArrowUpRightIcon size={14} />
-            </button>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.35rem" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                {createdCard && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={resetForm}
+                  >
+                    Register another work
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className={createdCard ? "btn" : "btn btn-primary"}
+                  disabled={signDisabled}
+                  aria-describedby={!hasInput && !readingFile && !signing && !createdCard ? "reg-sign-hint" : undefined}
+                >
+                  {signing ? "Signing locally…" : "Sign & save to Shelf"}
+                  <ArrowUpRightIcon size={14} />
+                </button>
+              </div>
+              {!hasInput && !readingFile && !signing && !createdCard && (
+                <span id="reg-sign-hint" className="field-hint" style={{ margin: 0 }}>
+                  Add a file or paste text to sign
+                </span>
+              )}
+            </div>
           </div>
           </fieldset>
         </form>
@@ -891,9 +1124,9 @@ export function RegisterTab({
 
           {createdCard && (
             <details className="verification-details verification-record">
-              <summary>Record text (§11)</summary>
-              <p className="field-hint">The verifier’s required wording for this record, word for word.</p>
-              <pre className="render-pre" aria-label="Verifier’s required record text">{createdCard.renderedText}</pre>
+              <summary>What the record says (plain text)</summary>
+              <p className="field-hint">The exact plain-text wording of this record, word for word.</p>
+              <pre className="render-pre" aria-label="What the record says in plain text">{createdCard.renderedText}</pre>
             </details>
           )}
 
