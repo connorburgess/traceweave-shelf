@@ -91,3 +91,8 @@ jobs:
         run: node tests/matching-flows/browser.mjs
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - name: Compare text and Verify (focus), links in running text
+        if: ${{ !cancelled() }}
+        run: node tests/text-verify-focus/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome

@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { CoreJobLease } from "./core-job";
 /** Shown when a job was stopped because the user left its tab before it finished. */
 export const STOPPED_ON_LEAVE="Stopped because you left this tab before it finished. Nothing was produced; run it again.";
+/** Before a control is disabled or removed: move focus on, but only if it holds focus. Anyone who has gone elsewhere stays there. */
+export function moveFocus(leaving:HTMLElement|null,to:HTMLElement|null){if(leaving?.contains(document.activeElement))to?.focus();}
 /** UI adapter; mocked/controller tests are not event-to-presentation measurements. */
 export function useCoreJob(lease: CoreJobLease, initial: string) {
   const [busy,setBusy]=useState(false), [status,setStatus]=useState(initial), [heartbeat,setHeartbeat]=useState("");
@@ -10,7 +12,7 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
   const mounted=useRef(true);
   const startButton=useRef<HTMLButtonElement>(null), cancelButton=useRef<HTMLButtonElement>(null), statusMessage=useRef<HTMLParagraphElement>(null);
   /** Start is disabled and Cancel removed while they may hold focus. Move it to the status line, but only from that button. */
-  function keepFocus(leaving:HTMLButtonElement|null){if(leaving&&leaving===document.activeElement)statusMessage.current?.focus();}
+  function keepFocus(leaving:HTMLButtonElement|null){moveFocus(leaving,statusMessage.current);}
   const phaseTimer=useRef<ReturnType<typeof setTimeout>|null>(null), pendingPhase=useRef("");
   function clearPhase(){if(phaseTimer.current!==null)clearTimeout(phaseTimer.current);phaseTimer.current=null;pendingPhase.current="";}
 

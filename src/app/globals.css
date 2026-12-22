@@ -142,6 +142,13 @@ input[type="file"] {
   max-width: 100%;
 }
 
+/* A link inside a sentence is marked by more than its colour. */
+p a,
+li a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .skip-link {
   position: fixed;
   top: 0.5rem;

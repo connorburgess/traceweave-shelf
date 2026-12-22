@@ -23,10 +23,11 @@ import {
 } from "@/lib/verify-display";
 import type { OfflineVerifyInput, OfflineVerifyOutput } from "@/lib/wasm";
 import type { CoreJobLease } from "@/lib/core-job";
-import { STOPPED_ON_LEAVE, useCoreJob } from "@/lib/use-core-job";
+import { moveFocus, STOPPED_ON_LEAVE, useCoreJob } from "@/lib/use-core-job";
 import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";
 
+const CHECK_FINISHED = "Check finished.";
 const HOW_IT_WORKS_URL = "https://docs.traceweave.org/docs/how-it-works";
 
 /** Plain size for people; exact byte counts stay in errors and tooltips. */
@@ -95,7 +96,7 @@ export function VerifyTab({
   );
   // The verifier runs in a worker under the app's job lease: one job at a time,
   // Cancel, stale results ignored, and cancelled on tab change or unmount.
-  const { busy: running, invalidate, run } = useCoreJob(lease, "");
+  const { busy: running, startButton, cancelButton, statusMessage, status, setStatus, invalidate, run } = useCoreJob(lease, "");
   const [error, setError] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [checkedResult, setResult] = useState<{
@@ -121,8 +122,15 @@ export function VerifyTab({
 
   const bundleInputRef = useRef<HTMLInputElement | null>(null);
   const artifactInputRef = useRef<HTMLInputElement | null>(null);
+  const bundlePicker = useRef<HTMLDivElement>(null);
+  const artifactPicker = useRef<HTMLDivElement>(null);
+  const shelfPicker = useRef<HTMLSelectElement>(null);
+  const clearArtifactButton = useRef<HTMLButtonElement>(null);
+  /** The picker the shown input error is about; Dismiss error returns there. */
+  const inputErrorPicker = useRef(bundlePicker);
 
   const handleBundleFileSelected = async (file: File) => {
+    inputErrorPicker.current = bundlePicker;
     setError(null);
     setInputError(null);
     const preReadError = checkFileSizeBeforeRead(file, {
@@ -152,6 +160,7 @@ export function VerifyTab({
   };
 
   const handleArtifactFileSelected = async (file: File) => {
+    inputErrorPicker.current = artifactPicker;
     setError(null);
     setInputError(null);
     const preReadError = checkFileSizeBeforeRead(file, {
@@ -200,12 +209,26 @@ export function VerifyTab({
       artifactBytes: nextArtifactBytes,
       allowSimulated: nextAllowSim,
     };
+    let started = false;
     run<OfflineVerifyOutput>(
       () => new Worker(new URL("../workers/verify.worker.ts", import.meta.url), { type: "module" }),
       { ...input },
-      onResult,
-      onError,
-      onStarted,
+      (out) => {
+        onResult(out);
+        setStatus(CHECK_FINISHED);
+      },
+      (message) => {
+        // Set first: onError may start the second check, which sets its own status.
+        if (started) setStatus(CHECK_FINISHED);
+        onError(message);
+      },
+      () => {
+        started = true;
+        // The Shelf list is disabled while a check runs.
+        moveFocus(shelfPicker.current, statusMessage.current);
+        setStatus("Checking the record…");
+        onStarted?.();
+      },
     );
   };
 
@@ -216,6 +239,7 @@ export function VerifyTab({
   ) => {
     if (running) return;
     setInputError(null);
+    inputErrorPicker.current = bundlePicker;
     if (!nextBundleJson.trim()) {
       setInputError("Load or paste a .bundle.json record to verify.");
       return;
@@ -227,6 +251,7 @@ export function VerifyTab({
       return;
     }
     if (nextArtifactBytes && nextArtifactBytes.byteLength > VERIFY_ARTIFACT_LIMIT) {
+      inputErrorPicker.current = artifactPicker;
       setInputError(
         `Original file exceeds the ${VERIFY_ARTIFACT_LIMIT.toLocaleString("en-US")}-byte limit.`,
       );
@@ -357,6 +382,8 @@ export function VerifyTab({
     : null;
   // A current result wins; an error with no result is the verifier's answer.
   const failure = error && !result ? describeVerificationError(error) : null;
+  // "Finished" describes the answer on screen, so it goes when the answer does.
+  const statusText = status === CHECK_FINISHED && !result && !failure ? "" : status;
   // A sample card's bundle (as loaded, or as downloaded) is labelled wherever it is checked.
   const trimmedBundle = bundleJson.trim();
   const sampleCard = trimmedBundle
@@ -419,11 +446,13 @@ export function VerifyTab({
               }}
             />
             <div
+              ref={bundlePicker}
               className="dropzone"
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
                 if (e.dataTransfer.files.length > 1) {
+                  inputErrorPicker.current = bundlePicker;
                   setInputError("Drop a single .bundle.json record to verify.");
                   return;
                 }
@@ -463,6 +492,7 @@ export function VerifyTab({
                 </label>
                 <select
                   id="verify-shelf-select"
+                  ref={shelfPicker}
                   className="select"
                   disabled={running}
                   value={selectedCardId}
@@ -511,12 +541,14 @@ export function VerifyTab({
               }}
             />
             <div
+              ref={artifactPicker}
               className="dropzone"
               style={{ padding: "0.9rem" }}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
                 if (e.dataTransfer.files.length > 1) {
+                  inputErrorPicker.current = artifactPicker;
                   setInputError("Drop a single original file for byte checking.");
                   return;
                 }
@@ -541,10 +573,12 @@ export function VerifyTab({
             </div>
             {artifactBytes && (
               <button
+                ref={clearArtifactButton}
                 type="button"
                 className="btn btn-sm btn-ghost"
                 style={{ marginTop: "0.35rem" }}
                 onClick={() => {
+                  moveFocus(clearArtifactButton.current, artifactPicker.current);
                   setArtifactBytes(null);
                   setArtifactName("");
                   // A failure is now shown as the result, so clear it with the file it was for.
@@ -595,7 +629,10 @@ export function VerifyTab({
             >
               <div className="error-feedback">
                 <span>{inputError}</span>
-                <button type="button" className="btn btn-sm" onClick={() => setInputError(null)}>
+                <button type="button" className="btn btn-sm" onClick={(e) => {
+                  moveFocus(e.currentTarget, inputErrorPicker.current.current);
+                  setInputError(null);
+                }}>
                   Dismiss error
                 </button>
               </div>
@@ -621,7 +658,10 @@ export function VerifyTab({
                     ? "Another check is already running. Cancel it first, or wait for it to finish."
                     : describeVerificationError(error).headline}
                 </span>
-                <button type="button" className="btn btn-sm" onClick={() => setError(null)}>
+                <button type="button" className="btn btn-sm" onClick={(e) => {
+                  moveFocus(e.currentTarget, startButton.current);
+                  setError(null);
+                }}>
                   Dismiss error
                 </button>
               </div>
@@ -651,6 +691,7 @@ export function VerifyTab({
             </span>
             <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
               <button
+                ref={startButton}
                 type="button"
                 className="btn btn-primary"
                 disabled={running || !bundleJson.trim()}
@@ -661,16 +702,24 @@ export function VerifyTab({
               </button>
               {/* Shown only while a check runs; kept in the tree so the job lease stays testable. */}
               <button
+                ref={cancelButton}
                 type="button"
                 className="btn"
                 disabled={!running}
                 hidden={!running}
-                onClick={invalidate}
+                onClick={() => {
+                  invalidate();
+                  setStatus("Cancelled. No result from this check.");
+                }}
               >
                 Cancel verification
               </button>
             </div>
           </div>
+          {/* Empty, it cancels the panel's gap, so the form keeps its height. */}
+          <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite" style={{ margin: statusText ? 0 : "-1rem 0 0", fontSize: "0.88rem" }}>
+            {statusText}
+          </p>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
