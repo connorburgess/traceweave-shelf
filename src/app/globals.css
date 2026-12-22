@@ -782,17 +782,6 @@ input[type="file"] {
   flex: 1;
 }
 
-.concrete-lower-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 56px;
-  gap: 0.85rem;
-  align-items: start;
-}
-
-.concrete-lower-grid.concrete-lower-grid-unsigned {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .concrete-status-line {
   font-family: var(--tw-font-mono);
   font-size: 0.72rem;
@@ -819,15 +808,6 @@ input[type="file"] {
   margin-top: 0.35rem;
   font-size: 0.73rem;
   color: var(--tw-text-muted);
-}
-
-.qr-box {
-  width: 56px;
-  height: 56px;
-  padding: 3px;
-  border: 1px solid var(--tw-slab-border);
-  border-radius: var(--tw-radius-md);
-  background: #FFFFFF;
 }
 
 .concrete-actions {
@@ -1137,13 +1117,6 @@ input[type="file"] {
   .specimen-frame {
     width: 68px;
     height: 68px;
-  }
-  .concrete-lower-grid {
-    grid-template-columns: minmax(0, 1fr) 48px;
-  }
-  .qr-box {
-    width: 48px;
-    height: 48px;
   }
 }
 
