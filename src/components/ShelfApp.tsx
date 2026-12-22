@@ -112,6 +112,7 @@ export function ShelfApp() {
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const [restoredBackup, setRestoredBackup] = useState<RestoredBackupMarker | null>(null);
 
+  const [registering, setRegistering] = useState(false);
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [preloadedVerifyCard, setPreloadedVerifyCard] = useState<ShelfCard | null>(null);
 
@@ -377,6 +378,7 @@ export function ShelfApp() {
             cards={cards}
             onEnsureKey={handleEnsureKey}
             onCardCreated={handleCardCreated}
+            onSigningChange={setRegistering}
             onVerifyCard={handleVerifyCard}
             onViewShelf={() => selectTab("shelf")}
             onOpenKeys={() => setDrawerOpen(true)}
@@ -633,6 +635,7 @@ export function ShelfApp() {
       </footer>
 
       <KeysBackupDrawer
+        shelfBusy={loadingSamples || registering}
         open={drawerOpen}
         onClose={handleCloseDrawer}
         returnFocusTo={keysButtonRef}

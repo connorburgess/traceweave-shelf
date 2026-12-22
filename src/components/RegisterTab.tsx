@@ -35,6 +35,8 @@ interface RegisterTabProps {
   onEnsureKey: () => Promise<LocalSigningKey>;
   onCardCreated: (card: ShelfCard) => void;
   onVerifyCard: (card: ShelfCard) => void;
+  /** Prevent a backup replacement while this registration may still save a card. */
+  onSigningChange?: (pending: boolean) => void;
   /** Optional: switch to the Shelf tab. Without it, the Shelf tab button is used. */
   onViewShelf?: () => void;
   /** Optional: open Keys & Backup. Without it, the prompt names the button instead. */
@@ -101,6 +103,7 @@ export function RegisterTab({
   onEnsureKey,
   onCardCreated,
   onVerifyCard,
+  onSigningChange,
   onViewShelf,
   onOpenKeys,
 }: RegisterTabProps) {
@@ -446,6 +449,7 @@ export function RegisterTab({
     signingGuard.current = true;
     setIsDragging(false);
     setSigning(true);
+    onSigningChange?.(true);
     try {
       const key = await onEnsureKey();
       const { bundle, artifactSha256 } = await createSignedRegistrationBundle({
@@ -496,6 +500,7 @@ export function RegisterTab({
     } finally {
       signingGuard.current = false;
       setSigning(false);
+      onSigningChange?.(false);
     }
   };
 
