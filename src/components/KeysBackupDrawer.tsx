@@ -76,6 +76,11 @@ export function KeysBackupDrawer({
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [creatingKey, setCreatingKey] = useState(false);
+  const [readingBackup, setReadingBackup] = useState(false);
+  const [reviewKeys, setReviewKeys] = useState<LocalSigningKey[] | null>(null);
+  const [keySaved, setKeySaved] = useState(false);
+  const keyButton = useRef<HTMLButtonElement | null>(null);
+  const cancelRotation = useRef<HTMLButtonElement | null>(null);
   const [trustOpen, setTrustOpen] = useState(false);
   const [preview, setPreview] = useState<{
     name: string;
@@ -118,7 +123,8 @@ export function KeysBackupDrawer({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onCloseRef.current();
+        if (cancelRotation.current) cancelRotation.current.click();
+        else onCloseRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -148,6 +154,8 @@ export function KeysBackupDrawer({
       // A file read can finish after the drawer has closed and reopened.
       importRequest.current = null;
       setPreview(null);
+      setReadingBackup(false);
+      setReviewKeys(null);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       const target =
@@ -160,7 +168,41 @@ export function KeysBackupDrawer({
     if (preview && open) cancelRef.current?.focus();
   }, [preview, open]);
 
+  const reviewing = reviewKeys === keys;
+  useEffect(() => {
+    if (reviewing) cancelRotation.current?.focus();
+  }, [reviewing]);
+
   if (!open) return null;
+
+  const hasActiveKey = keys.some((key) => key.status === "active");
+  const keyBlocked = changedElsewhere
+    ? "Shelf data changed in another tab. Reload before creating a key."
+    : preview
+      ? "Finish reviewing the backup before creating a key."
+      : shelfBusy || readingBackup
+        ? "Wait for Shelf to finish updating before creating a key."
+        : null;
+
+  const dismissRotation = () => {
+    setReviewKeys(null);
+    keyButton.current?.focus();
+  };
+
+  const createKey = async () => {
+    if (creatingKey || keyBlocked || (keys.length > 0 && !reviewing)) return;
+    dismissRotation();
+    setKeyError(null);
+    setCreatingKey(true);
+    try {
+      await onGenerateNewKey();
+      setKeySaved(true);
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "Could not generate or save local key.");
+    } finally {
+      setCreatingKey(false);
+    }
+  };
 
   const handleExportBackup = () => {
     setImportError(null);
@@ -175,6 +217,7 @@ export function KeysBackupDrawer({
     URL.revokeObjectURL(url);
     try {
       onBackupExported(payload.exportedAt);
+      setKeySaved(false);
     } catch (err) {
       setImportError(
         err instanceof Error ? err.message : "Backup exported, but could not record backup timestamp.",
@@ -183,6 +226,9 @@ export function KeysBackupDrawer({
   };
 
   const handleImportFile = async (file: File) => {
+    if (creatingKey) return;
+    setReviewKeys(null);
+    setReadingBackup(false);
     const request = Symbol();
     importRequest.current = request;
     setPreview(null);
@@ -197,6 +243,7 @@ export function KeysBackupDrawer({
       return;
     }
     try {
+      setReadingBackup(true);
       const text = await file.text();
       if (request !== importRequest.current) return;
       const postReadError = checkByteLengthAfterRead(utf8ByteLength(text), {
@@ -215,6 +262,8 @@ export function KeysBackupDrawer({
     } catch (err) {
       if (request !== importRequest.current) return;
       setImportError(err instanceof Error ? err.message : "Could not parse backup file.");
+    } finally {
+      if (request === importRequest.current) setReadingBackup(false);
     }
   };
 
@@ -242,6 +291,8 @@ export function KeysBackupDrawer({
     setImportError(null);
     try {
       onImportBackup(payload);
+      setKeySaved(false);
+      setKeyError(null);
       setImportSuccess(
         `Restored ${payload.cards.length} card(s) and ${payload.keys.length} key(s).`,
       );
@@ -348,6 +399,7 @@ export function KeysBackupDrawer({
               type="button"
               className="btn btn-primary btn-sm"
               aria-describedby="backup-export-warning"
+              disabled={creatingKey}
               onClick={handleExportBackup}
             >
               <DownloadIcon size={13} />
@@ -357,7 +409,10 @@ export function KeysBackupDrawer({
               type="button"
               className="btn btn-sm"
               ref={importButtonRef}
+              disabled={creatingKey}
               onClick={() => {
+                setReviewKeys(null);
+                setReadingBackup(false);
                 importRequest.current = null;
                 setPreview(null);
                 importRef.current?.click();
@@ -367,6 +422,7 @@ export function KeysBackupDrawer({
             </button>
             <input
               ref={importRef}
+              disabled={creatingKey}
               type="file"
               accept=".json,application/json"
               style={{ display: "none" }}
@@ -494,24 +550,73 @@ export function KeysBackupDrawer({
             <button
               type="button"
               className="btn btn-sm"
-              disabled={creatingKey}
-              onClick={async () => {
-                setKeyError(null);
-                setCreatingKey(true);
-                try {
-                  await onGenerateNewKey();
-                } catch (err) {
-                  setKeyError(
-                    err instanceof Error ? err.message : "Could not generate or save local key.",
-                  );
-                } finally {
-                  setCreatingKey(false);
+              ref={keyButton}
+              aria-expanded={keys.length ? reviewing : undefined}
+              aria-disabled={creatingKey || !!keyBlocked}
+              aria-describedby={keyBlocked ? "key-change-blocked" : undefined}
+              onClick={() => {
+                if (creatingKey || keyBlocked) return;
+                if (keys.length === 0) void createKey();
+                else {
+                  setKeyError(null);
+                  setReviewKeys(reviewing ? null : keys);
                 }
               }}
             >
-              {creatingKey ? "Generating…" : keys.length === 0 ? "Generate key" : "Rotate key"}
+              {creatingKey ? "Generating…" : hasActiveKey ? "Rotate key" : "Generate key"}
             </button>
           </div>
+          {keyBlocked && (
+            <p id="key-change-blocked" className="field-hint" role="status">{keyBlocked}</p>
+          )}
+          {reviewing && (
+            <section
+              id="rotate-key-review"
+              role="group"
+              aria-labelledby="rotate-key-title"
+              className="panel-muted"
+              style={{ padding: "0.85rem", fontSize: "0.86rem" }}
+            >
+              <h3 id="rotate-key-title" style={{ margin: 0, fontSize: "1rem" }}>
+                {hasActiveKey ? "Switch signing keys?" : "Create a new signing key?"}
+              </h3>
+              <div id="rotate-key-details">
+                <p>
+                  Once saved, the new key will sign registrations you start in this browser.
+                  Existing cards keep their signatures. This browser keeps and trusts your old keys.
+                </p>
+                <p>
+                  Export a backup before continuing. Export again afterward to include the new key.
+                  Keep both files private. They contain unencrypted private keys.
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  ref={cancelRotation}
+                  aria-describedby="rotate-key-details"
+                  onClick={dismissRotation}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  aria-describedby={keyBlocked ? "key-change-blocked" : "rotate-key-details"}
+                  disabled={!!keyBlocked}
+                  onClick={createKey}
+                >
+                  {hasActiveKey ? "Switch signing keys" : "Create signing key"}
+                </button>
+              </div>
+            </section>
+          )}
+          {keySaved && !changedElsewhere && (
+            <p role="status" className="field-hint">
+              New signing key saved. Export a new backup to include it.
+            </p>
+          )}
           {keyError && (
             <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
               {keyError}
