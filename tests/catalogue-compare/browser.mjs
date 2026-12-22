@@ -83,6 +83,93 @@ try {
  const select=async(selector,files)=>{const doc=await call('DOM.getDocument');const node=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector});await call('DOM.setFileInputFiles',{nodeId:node.nodeId,files});};
  // K1: no comparison configuration is uploaded; the Go reference catalogue selects Shelf's shipped one.
  assert.equal(await evaluate(`document.querySelector('#catalogue-comparisonConfig').closest('details').open`),false);
+ // Pickers: a refused replacement clears only its own field, explains itself there and names the configuration used instead.
+ await evaluate(`(()=>{window.__pickerProbe={workers:0,reads:0};const W=window.Worker;window.Worker=class extends W{constructor(...args){super(...args);window.__pickerProbe.workers++;}};for(const m of ['slice','text','arrayBuffer','stream']){const read=File.prototype[m];File.prototype[m]=function(...args){window.__pickerProbe.reads++;return read.apply(this,args);};}})()`);
+ const probe=()=>evaluate(`({...window.__pickerProbe})`);
+ const compareNow=()=>evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);
+ const hasReport=()=>evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download report')`);
+ const LABELS={reference:'Reference catalogue',candidate:'Candidate catalogue',comparisonConfig:'Comparison configuration (exact bytes)',extractionConfig:'Candidate extraction configuration (exact bytes)'};
+ const field=async name=>{
+  const id='catalogue-'+name;
+  const dom=await evaluate(`(()=>{const i=document.querySelector('#${id}'),e=document.querySelector('#${id}-error');return{shown:document.querySelector('#${id}-selection').textContent,hidden:i.getClientRects().length===0,left:i.files.length,refusal:e?.textContent??null,role:e?.getAttribute('role')??null};})()`);
+  const doc=await call('DOM.getDocument'),node=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#'+id+'-choose'});
+  const {nodes}=await call('Accessibility.getPartialAXTree',{nodeId:node.nodeId,fetchRelatives:false});
+  const ax=nodes.find(n=>n.role?.value==='button');
+  assert.equal(ax.name.value,'Choose file '+LABELS[name]);
+  assert.equal(ax.description.value,dom.refusal?dom.shown+' '+dom.refusal:dom.shown);
+  assert(dom.hidden);assert.equal(dom.left,0,'the input is reset so the same file can be chosen again');
+  assert.equal(dom.role,dom.refusal?'alert':null);
+  return {shown:dom.shown,refusal:dom.refusal};
+ };
+ const accepted=file=>({shown:'Selected file '+path.basename(file),refusal:null}),none={shown:'No file selected',refusal:null};
+ const settle=async(name,file,refused=false)=>{
+  await select('#catalogue-'+name,[file]);
+  await wait(refused?`!!document.querySelector('#catalogue-${name}-error')`:`document.querySelector('#catalogue-${name}-selection').textContent===${JSON.stringify(accepted(file).shown)}`);
+  return field(name);
+ };
+ const bigConfig=path.join(tmp,'oversize-config.json'),bigCatalogue=path.join(tmp,'oversize-catalogue.json'),edge=path.join(tmp,'edge.json'),ambiguous=path.join(tmp,'No file selected');
+ fs.writeFileSync(bigConfig,Buffer.alloc(65_537));fs.writeFileSync(bigCatalogue,Buffer.alloc(4_194_305));fs.writeFileSync(edge,Buffer.alloc(65_536));fs.writeFileSync(ambiguous,'{}');
+ const refusedConfig=LABELS.comparisonConfig+': maximum 65,536 bytes; refused before reading. ';
+ const pickByProfile=refusedConfig+'Unless you choose another file, Shelf will use its own configuration if it has one for the reference catalogue’s profile.';
+ const goInstead=refusedConfig+'Shelf’s comparison configuration for Go (go-tokens) will be used unless you choose another file.';
+ const nothingInstead=refusedConfig+'Shelf has no configuration to use instead, so choose another file before comparing.';
+ await evaluate(`document.querySelector('#catalogue-comparisonConfig').closest('details').open=true`);
+ await select('#catalogue-comparisonConfig',[comparison]);await wait(`document.body.innerText.includes('Using your comparison configuration: compare.json.')`);
+ await select('#catalogue-comparisonConfig',[bigConfig]);await wait(`document.body.innerText.includes('refused before reading')`);
+ assert.equal(await evaluate(`document.querySelector('#catalogue-comparisonConfig').files.length`),0,'a refused file must not stay visible in the picker');
+ assert.deepEqual(await field('comparisonConfig'),{shown:'No file selected',refusal:pickByProfile});
+ for(const file of [edge,ambiguous,comparison,comparison])assert.deepEqual(await settle('comparisonConfig',file),accepted(file));
+ assert.deepEqual(await settle('comparisonConfig',bigConfig,true),{shown:'No file selected',refusal:pickByProfile});
+ assert.deepEqual(await probe(),{workers:0,reads:0});
+ // Other fields leave the refusal alone; the named fallback follows the reference catalogue.
+ assert.deepEqual(await settle('candidate',bigCatalogue,true),{shown:'No file selected',refusal:'Candidate catalogue: maximum 4,194,304 bytes; refused before reading.'});
+ assert.deepEqual(await probe(),{workers:0,reads:0});
+ assert.deepEqual(await settle('reference',textCatalogue),accepted(textCatalogue));
+ await wait(`document.querySelector('#catalogue-comparisonConfig-error')?.textContent===${JSON.stringify(nothingInstead)}`);
+ assert.deepEqual(await settle('reference',reference),accepted(reference));
+ await wait(`document.querySelector('#catalogue-comparisonConfig-error')?.textContent===${JSON.stringify(goInstead)}`);
+ await wait(`document.body.innerText.includes('Using Shelf’s comparison configuration for Go (go-tokens), picked from the reference catalogue.')`);
+ assert.equal((await field('candidate')).shown,'No file selected');assert((await field('candidate')).refusal);
+ assert.deepEqual(await settle('candidate',candidate),accepted(candidate));
+ assert.deepEqual(await field('comparisonConfig'),{shown:'No file selected',refusal:goInstead});
+ for(const [width,height]of[[320,740],[390,844],[1366,900]]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<500});
+  await evaluate(`document.querySelector('#catalogue-comparisonConfig-choose').scrollIntoView({block:'center'})`);await delay(150);
+  assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),'no sideways scroll at '+width);
+  assert(await evaluate(`Array.from(document.querySelectorAll('.catalogue-file button,.catalogue-file p,.catalogue-file span')).every(n=>{const r=n.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth;})`),'pickers fit at '+width);
+  if(evidence){fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,`refused-${width}.png`),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));}
+ }
+ await call('Emulation.clearDeviceMetricsOverride');
+ // The named configuration is the one used, and refusing another file removes the finished report.
+ await compareNow();await wait(`document.body.innerText.includes('Report ready.')`);
+ assert.deepEqual(JSON.parse(await evaluate(`document.querySelector('pre').textContent`)),JSON.parse(fs.readFileSync(expected)));
+ assert.deepEqual(await field('comparisonConfig'),{shown:'No file selected',refusal:goInstead});
+ assert(await hasReport());
+ await select('#catalogue-comparisonConfig',[bigConfig]);
+ await wait(`!Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download report')`);
+ // Clear removes a refusal or an accepted file and keeps keyboard focus in the field.
+ const clear=async()=>{await evaluate(`document.querySelector('button[aria-label="Clear comparison configuration"]').focus()`);await key('Enter');await wait(`!document.querySelector('button[aria-label="Clear comparison configuration"]')`);assert.equal(await evaluate('document.activeElement.id'),'catalogue-comparisonConfig-choose');assert.deepEqual(await field('comparisonConfig'),none);};
+ await clear();
+ assert.deepEqual(await settle('comparisonConfig',comparison),accepted(comparison));
+ await compareNow();await wait(`document.body.innerText.includes('Report ready.')`);
+ await clear();assert.equal(await hasReport(),false);
+ // The visible button opens this field's chooser from the keyboard; the dialog itself is intercepted.
+ await call('Page.setInterceptFileChooserDialog',{enabled:true});await key('Enter');
+ const chooser=()=>events.find(e=>e.method==='Page.fileChooserOpened');
+ for(let i=0;i<100&&!chooser();i++)await delay(50);
+ await call('Page.setInterceptFileChooserDialog',{enabled:false});
+ const chooserDoc=await call('DOM.getDocument'),configInput=await call('DOM.querySelector',{nodeId:chooserDoc.root.nodeId,selector:'#catalogue-comparisonConfig'});
+ assert.equal(chooser()?.params.backendNodeId,(await call('DOM.describeNode',{nodeId:configInput.nodeId})).node.backendNodeId);
+ // Changing what is compared starts every picker again, including one only used with source files.
+ const mode=value=>evaluate(`(()=>{const s=document.querySelector('#catalogue-path');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+ await settle('comparisonConfig',bigConfig,true);
+ await mode('sources');await wait(`!!document.querySelector('#catalogue-extractionConfig')`);
+ for(const name of ['reference','extractionConfig','comparisonConfig'])assert.deepEqual(await field(name),none);
+ assert.deepEqual(await settle('extractionConfig',bigConfig,true),{shown:'No file selected',refusal:LABELS.extractionConfig+': maximum 65,536 bytes; refused before reading.'});
+ assert.deepEqual(await settle('extractionConfig',extraction),accepted(extraction));
+ await mode('catalogues');await wait(`!!document.querySelector('#catalogue-candidate')`);
+ for(const name of ['reference','candidate','comparisonConfig'])assert.deepEqual(await field(name),none);
+ await evaluate(`document.querySelector('#catalogue-comparisonConfig').closest('details').open=false`);
  await select('#catalogue-reference',[reference]);await select('#catalogue-candidate',[candidate]);
  await wait(`document.body.innerText.includes('Using Shelf’s comparison configuration for Go (go-tokens), picked from the reference catalogue.')`);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').focus()`);await key('Enter');

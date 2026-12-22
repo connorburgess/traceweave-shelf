@@ -4,6 +4,7 @@ import { admitComparison, admitCandidateSourceMetadata, catalogueProfileFromTail
 import type { CatalogueProfile, CompareFiles, CatalogueComparisonResult } from "@/lib/catalogue-compare";
 import { outcomeWords, rejectionHint } from "@/lib/report-summary";
 const empty: CompareFiles = {mode:"catalogues",reference:null,candidate:null,comparisonConfig:null,extractionConfig:null,sources:[]};
+type DocumentKey = "reference"|"candidate"|"comparisonConfig"|"extractionConfig";
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
@@ -16,6 +17,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   function setResult(value:CatalogueComparisonResult|null){currentResult.current=value;setResultState(value);}
   const {busy,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select the catalogues to compare.");
   const [error,setError] = useState("");
+  const [refusals,setRefusals]=useState<Partial<Record<DocumentKey,string>>>({});
   // K1: the reference catalogue's profile picks Shelf's shipped comparison configuration, if there is one.
   const [profile,setProfile]=useState<CatalogueProfile>({state:"none"});
   const [shippedConfig,setShippedConfig]=useState<File|null>(null);
@@ -39,12 +41,20 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
     }catch{if(request===profileRequest.current)setShippedConfigError(true);}
   }
   function invalidate() {stop();setResult(null);setError("");setStatus("Inputs changed. Run a new comparison.");}
-  function selectDocument(key:"reference"|"candidate"|"comparisonConfig"|"extractionConfig", file:File|null) {
+  function selectDocument(key:DocumentKey, label:string, file:File|null) {
     if (busy) return;
     invalidate();
     if(key==="reference")resetProfile();
-    try {if(file) checkDocument(file,key.includes("Config")?CONFIG_LIMIT:CATALOGUE_LIMIT,key);setSelection(s=>({...s,[key]:file}));if(file&&key==="reference")void detectProfile(file);}
-    catch(err) {setSelection(s=>({...s,[key]:null}));setError(err instanceof Error?err.message:"File selection refused.");}
+    let accepted=file, refusal="";
+    try {if(file) checkDocument(file,key.includes("Config")?CONFIG_LIMIT:CATALOGUE_LIMIT,label);}
+    catch(err) {
+      accepted=null;
+      refusal=err instanceof Error&&err.message?err.message:"File refused before reading.";
+      setStatus("File refused. Check the highlighted field.");
+    }
+    setSelection(s=>({...s,[key]:accepted}));
+    setRefusals(previous=>({...previous,[key]:refusal}));
+    if(accepted&&key==="reference")void detectProfile(accepted);
   }
   const ownConfig=selection.comparisonConfig;
   const comparisonConfig=ownConfig??shippedConfig;
@@ -62,11 +72,34 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   }
   function cancel(){stop();setResult(null);setStatus("Cancelled. No report is available from this job.");}
   function download(value:CatalogueComparisonResult,bytes:Uint8Array,name:string){if(!canDownload() || currentResult.current!==value)return;const url=URL.createObjectURL(new Blob([bytes as BlobPart],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-  function field(key:"reference"|"candidate"|"comparisonConfig"|"extractionConfig",label:string){return <div>
-    <label className="field-label" htmlFor={`catalogue-${key}`}>{label}</label>
-    <input key={`${selection.mode}-${key}`} id={`catalogue-${key}`} type="file" accept=".json,application/json" disabled={busy} onChange={e=>selectDocument(key,e.target.files?.[0]??null)} />
-    <p>{selection[key]?.name??"No file selected"}</p>
-  </div>;}
+  function field(key:DocumentKey,label:string){
+    const id=`catalogue-${key}`, file=selection[key], refusal=refusals[key];
+    return <div className="catalogue-file">
+      <label id={`${id}-label`} className="field-label" htmlFor={`${id}-choose`}>{label}</label>
+      <input key={`${selection.mode}-${key}`} id={id} hidden type="file" aria-label={label} accept=".json,application/json" disabled={busy} onChange={e=>{
+        const chosen=e.target.files?.[0];
+        // Reset so choosing the same file again still fires a change.
+        e.target.value="";
+        if(chosen)selectDocument(key,label,chosen);
+      }} />
+      <div className="catalogue-file-row">
+        <button type="button" className="btn" id={`${id}-choose`} disabled={busy}
+          aria-labelledby={`${id}-action ${id}-label`}
+          aria-describedby={refusal?`${id}-selection ${id}-error`:`${id}-selection`}
+          onClick={()=>document.getElementById(id)?.click()}><span id={`${id}-action`}>Choose file</span></button>
+        <span id={`${id}-selection`} aria-live="polite">{file?<>Selected file <bdi>{file.name}</bdi></>:"No file selected"}</span>
+        {key==="comparisonConfig"&&(file||refusal)&&<button type="button" className="btn btn-ghost" disabled={busy} aria-label="Clear comparison configuration"
+          onClick={()=>{selectDocument(key,label,null);document.getElementById(`${id}-choose`)?.focus();}}>Clear</button>}
+      </div>
+      {refusal&&<p className="field-error" role="alert" id={`${id}-error`}>{refusal}{key==="comparisonConfig"&&` ${configAfterRefusal()}`}</p>}
+    </div>;
+  }
+  /** With no custom configuration, Shelf falls back to the one it ships for the reference profile, if any. */
+  function configAfterRefusal(){
+    if(profile.state==="none")return "Unless you choose another file, Shelf will use its own configuration if it has one for the reference catalogue\u2019s profile.";
+    if(profile.state==="known"&&profile.shippedConfig&&!shippedConfigError)return `Shelf\u2019s comparison configuration for ${profile.label} will be used unless you choose another file.`;
+    return "Shelf has no configuration to use instead, so choose another file before comparing.";
+  }
   function configNote(){
     if(ownConfig)return <p>Using your comparison configuration: {ownConfig.name}.</p>;
     if(profile.state==="none")return <p className="field-hint">Shelf picks the comparison configuration from the reference catalogue&rsquo;s profile. Today it has one for Go only.</p>;
@@ -89,10 +122,10 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
         <li><strong>Comparison configuration</strong>: tells the engine how to compare. Shelf picks it for Go catalogues; other profiles aren&rsquo;t available in Shelf yet.</li>
       </ul>
       <label className="field-label" htmlFor="catalogue-path">What are you comparing?</label>
-      <select id="catalogue-path" className="input" disabled={busy} value={selection.mode} onChange={e=>{invalidate();resetProfile();setSelection({...empty,mode:e.target.value as CompareFiles["mode"]});}}>
+      <select id="catalogue-path" className="input" disabled={busy} value={selection.mode} onChange={e=>{invalidate();resetProfile();setRefusals({});setSelection({...empty,mode:e.target.value as CompareFiles["mode"]});}}>
         <option value="catalogues">Two catalogues</option><option value="sources">Catalogue and source files</option>
       </select>
-      <p className="field-hint">Catalogues up to 4 MB, configurations up to 64 KB, up to 32 source files of 1 MB each.</p>
+      <p className="field-hint">Catalogues up to 4 MB, configurations up to 64 KB, up to 32 source files of 1 MB each. Choosing a new catalogue or configuration replaces the previous one, even if the new file is refused.</p>
       {field("reference","Reference catalogue")}
       {configNote()}
       {selection.mode==="catalogues"?field("candidate","Candidate catalogue"):<>
