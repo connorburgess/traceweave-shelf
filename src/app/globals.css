@@ -567,6 +567,22 @@ input[type="file"] {
   -webkit-overflow-scrolling: touch;
 }
 
+.catalogue-file {
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+
+.catalogue-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.catalogue-file-row .btn { min-height: 2.75rem; white-space: normal; }
+.catalogue-file-row bdi { white-space: pre-wrap; }
+
 .table-scroll .ledger-table {
   min-width: 520px;
 }
