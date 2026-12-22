@@ -284,6 +284,19 @@ input[type="file"] {
   opacity: 0.75;
 }
 
+.fingerprint-picker {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+  color: var(--tw-text-muted);
+  font-size: 0.875rem;
+}
+
+.fingerprint-picker .btn { white-space: normal; min-height: 2.75rem; }
+
 .fingerprint-names {
   margin-top: 0.75rem;
   border-left: 3px solid var(--tw-mismatch);

@@ -68,14 +68,45 @@ try {
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint').focus()`);await key('Enter');
  await wait(`!!document.querySelector('#fingerprint-files')`);
  assert.equal(await evaluate(`document.querySelector('#fingerprint-files').getAttribute('type')`),'file');
- assert.equal(await evaluate(`document.querySelector('label[for="fingerprint-files"]').textContent`),'Choose source files, or drop them here');
+ const pickerTarget='#fingerprint-choose'
+ assert(await evaluate(`(()=>{
+  const input=document.querySelector('#fingerprint-files')
+  const target=document.querySelector('${pickerTarget}')
+  return input.multiple && input.hidden && !input.checkVisibility() &&
+   input.getAttribute('aria-label')==='Choose source files' &&
+   target.innerText==='Choose source files' && target.checkVisibility()
+ })()`),'One visible action for the resetting multiple file input')
  await evaluate(`document.querySelector('#fingerprint-profile').focus()`);await key('Tab');
- assert.equal(await evaluate('document.activeElement.id'),'fingerprint-files');
+ assert.equal(await evaluate('document.activeElement.id'),'fingerprint-choose')
+ assert(await evaluate(`document.activeElement.matches(':focus-visible') && getComputedStyle(document.activeElement).boxShadow!=='none'`))
+ await call('Page.setInterceptFileChooserDialog',{enabled:true})
+ await key('Enter')
+ const dialogs=()=>events.filter(e=>e.method==='Page.fileChooserOpened')
+ for(let i=0;i<100&&!dialogs().length;i++)await delay(50)
+ assert.deepEqual(dialogs().map(e=>e.params.mode),['selectMultiple'])
+ await call('Page.setInterceptFileChooserDialog',{enabled:false})
  const doc=await call('DOM.getDocument');const node=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#fingerprint-files'});
+ const chooseNode=await call('DOM.querySelector',{nodeId:doc.root.nodeId,selector:pickerTarget})
+ const chooserDescription=async()=>{
+  const {nodes}=await call('Accessibility.getPartialAXTree',chooseNode)
+  return nodes[0].description.value
+ }
+ const fileControl=await call('DOM.describeNode',{nodeId:node.nodeId})
+ assert.equal(dialogs()[0].params.backendNodeId,fileControl.node.backendNodeId)
  // CDP substitutes only for OS file chooser; native chooser usability is not asserted.
  await call('DOM.setFileInputFiles',{nodeId:node.nodeId,files:[source]});
- await wait(`document.body.innerText.includes('1 file(s) selected')`);
- await evaluate(`document.querySelector('#fingerprint-files').focus()`);await key('Tab');
+ await wait(`document.body.innerText.includes('1 file selected')`);
+ assert(await evaluate(`(()=>{
+  const input=document.querySelector('#fingerprint-files')
+  const row=input.closest('.panel').querySelector('li')
+  return input.value==='' && input.files.length===0 &&
+   document.querySelector('${pickerTarget}').getAttribute('aria-describedby').split(' ').includes('fingerprint-selection') &&
+   document.querySelector('#fingerprint-selection').innerText.includes('1 file.') &&
+   row?.innerText.startsWith('case.go —') &&
+   row.checkVisibility({opacityProperty:true,visibilityProperty:true})
+ })()`),'Accepted file stays listed after the native picker resets')
+ assert.equal(await evaluate('document.activeElement.id'),'fingerprint-choose')
+ await key('Tab')
  assert.equal(await evaluate('document.activeElement.textContent'),'Fingerprint files');
  await key('Enter');
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
@@ -115,6 +146,8 @@ try {
    assert.deepEqual(feedback.suggestions,['audit-test-note.go','second-example.go'])
    assert.equal(feedback.text.includes(validSibling),false)
   }
+  if(rejected===mixed)assert((await chooserDescription()).includes('audit-test-note.go'))
+  assert(await evaluate(`document.querySelector('${pickerTarget}').getAttribute('aria-describedby').split(' ').includes('fingerprint-names')`))
   assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').disabled`),true);
   assert.equal(await evaluate(`document.querySelector('[role="status"]').textContent`),'Selection refused; no files were read.');
   assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue'||b.textContent==='Download exact configuration')`),false);
@@ -127,7 +160,18 @@ try {
   document.querySelectorAll('section[aria-labelledby="fingerprint-title"] .panel li')
  ).filter(el=>el.textContent.includes(${JSON.stringify(exact64)})).map(el=>el.clientWidth>0 && el.scrollWidth<=el.clientWidth)`),expected);
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(validGo)}],${JSON.stringify(exact64)}));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
- await wait(`document.body.innerText.includes('1 file(s) selected. Ready to fingerprint.')`);
+ await wait(`document.body.innerText.includes('1 file selected. Ready to fingerprint.')`);
+ assert(await evaluate(`(()=>{
+  const target=document.querySelector('${pickerTarget}')
+  const box=target.getBoundingClientRect()
+  const zone=document.querySelector('#fingerprint-files').parentElement.getBoundingClientRect()
+  return innerWidth===320 && box.left>=Math.max(0,zone.left) && box.right<=Math.min(320,zone.right) &&
+   target.clientWidth>0 && target.scrollWidth<=target.clientWidth &&
+   target.clientHeight>0 && target.scrollHeight<=target.clientHeight
+ })()`),'Picker action and text fit the drop zone at 320px')
+ assert(!(await chooserDescription()).includes('audit-test-note.go'))
+ assert.equal(await evaluate("document.getElementById('fingerprint-names')===null"),true)
+ assert.equal(await evaluate(`document.querySelector('${pickerTarget}').getAttribute('aria-describedby').includes('fingerprint-names')`),false)
  await checkNameWidth([true]);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').focus()`);await key('Enter');
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
@@ -162,7 +206,7 @@ try {
  failWasm=false;
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
- const report={chrome:(await send('Browser.getVersion')),scope:'Disposable local headless Chrome; synthetic files only; no shared browser. CDP file injection substitutes for native chooser, not an OS chooser accessibility test.',keyboard:['Enter activates Fingerprint navigation','Tab moves profile -> file input -> Start','Enter starts actual worker job','Enter downloads exact catalogue','Tab then Enter downloads config'],cliByteEqualDownload:oracle.native,oracleByteEqualDownload:true,sha256:createHash('sha256').update(bytes).digest('hex'),dropJobComplete:true,overLimitRefusal:true,invalidIdEarlyRefusals:idRefusals.length,exact64ReadyAndBuilt:true,assetLoadJobCancelled:true,assetFailureRefused:true,retryRecovered:true,requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
+ const report={chrome:(await send('Browser.getVersion')),scope:'Disposable local headless Chrome; synthetic files only; no shared browser. CDP file injection substitutes for native chooser, not an OS chooser accessibility test.',keyboard:['Enter activates Fingerprint navigation','Tab moves profile -> Choose source files -> Start','Enter requests the matching multi-file chooser','Enter starts actual worker job','Enter downloads exact catalogue','Tab then Enter downloads config'],cliByteEqualDownload:oracle.native,oracleByteEqualDownload:true,sha256:createHash('sha256').update(bytes).digest('hex'),dropJobComplete:true,overLimitRefusal:true,invalidIdEarlyRefusals:idRefusals.length,exact64ReadyAndBuilt:true,assetLoadJobCancelled:true,assetFailureRefused:true,retryRecovered:true,requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};
  assert.equal(report.exceptions.length,0);
  retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}
