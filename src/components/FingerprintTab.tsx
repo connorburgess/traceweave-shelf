@@ -1,8 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { admitSources, EXTENSIONS, FILE_LIMIT } from "@/lib/fingerprint";
+import { admitSources, EXTENSIONS, FILE_LIMIT, isSourceName, SourceNameError } from "@/lib/fingerprint";
 import type { FingerprintOutput } from "@/lib/fingerprint";
+import { suggestSubjectLabel } from "@/lib/registration-label";
 import { COMPARE_PROFILES } from "@/lib/wasm";
 import type { CompareProfileId } from "@/lib/types";
 
@@ -10,11 +11,41 @@ import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
 
+// Keep line breaks and direction controls in a filename from rearranging the alert.
+function displayFilename(name: string) {
+  return name.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,
+    ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`) || "(empty name)";
+}
+
+/** Display only. Neither the File objects nor the catalogue IDs are changed. */
+function filenameHints(names: string[], extension: string) {
+  const reserved = new Set(names);
+  const hints: { index: number; name: string; suggestion: string | null }[] = [];
+  names.forEach((name, index) => {
+    if (!name.toLowerCase().endsWith(extension)) {
+      hints.push({ index, name, suggestion: null });
+      return;
+    }
+    if (isSourceName(name)) return;
+    const base = suggestSubjectLabel(name);
+    const stem = base.slice(0, -extension.length);
+    let suggestion = base;
+    // Keep both the collision suffix and extension within the catalogue ID limit.
+    for (let n = 2; reserved.has(suggestion); n++) {
+      const suffix = `-${n}${extension}`;
+      suggestion = stem.slice(0, 64 - suffix.length) + suffix;
+    }
+    reserved.add(suggestion);
+    hints.push({ index, name, suggestion });
+  });
+  return hints;
+}
+
 export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   const [profile, setProfile] = useState<CompareProfileId>("go-tokens");
   const [files, setFiles] = useState<File[]>([]);
   const {busy:running,status,setStatus,heartbeat,canDownload,invalidate,run}=useCoreJob(lease,"Select files and an extraction profile.");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | ReturnType<typeof filenameHints>>("");
   const [result, setResultState] = useState<FingerprintOutput | null>(null);
   const currentResult=useRef<FingerprintOutput|null>(null);
   function setResult(value:FingerprintOutput|null){currentResult.current=value;setResultState(value);}
@@ -33,7 +64,11 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       setFiles(next);
       setStatus(`${next.length} file(s) selected. Ready to fingerprint.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to select files.");
+      if (err instanceof SourceNameError) {
+        setError(filenameHints(next.map(file => file.name), EXTENSIONS[profile]));
+      } else {
+        setError(err instanceof Error ? err.message : "Unable to select files.");
+      }
       setStatus("Selection refused; no files were read.");
     }
   }
@@ -71,7 +106,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       <p className="section-lead">A fingerprint file (a catalogue) summarises your source files so they can be compared later
         without sharing the files themselves. It does include filenames and fingerprint values.</p>
     </div></div>
-    <div className="panel">
+    <div className="panel" style={{ overflowWrap: "anywhere" }}>
       <label className="field-label" htmlFor="fingerprint-profile">Fingerprint profile</label>
       <select id="fingerprint-profile" className="input" value={profile} disabled={running}
         onChange={e => { invalidate(); setProfile(e.target.value as CompareProfileId); setFiles([]); setResult(null); setError(""); if (input.current) input.current.value = ""; setStatus("Profile changed. Select matching source files."); }}>
@@ -81,19 +116,38 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
         onDrop={e => { e.preventDefault(); if (!running) select(Array.from(e.dataTransfer.files)); }}>
         <label className="field-label" htmlFor="fingerprint-files">Choose source files, or drop them here</label>
         <input ref={input} id="fingerprint-files" type="file" multiple accept={EXTENSIONS[profile]}
-          disabled={running} aria-describedby="fingerprint-limits"
+          disabled={running} aria-invalid={Array.isArray(error)}
+          aria-describedby={Array.isArray(error) ? "fingerprint-limits fingerprint-names" : "fingerprint-limits"}
           onChange={e => { select(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
         <p id="fingerprint-limits" className="field-hint" style={{ marginBottom: 0 }}>
           Use {EXTENSIONS[profile]} files with different, lowercase names and no spaces (for example main{EXTENSIONS[profile]}).
           Up to {FILE_LIMIT} files, 1 MB each. Rename other files first.</p>
       </div>
+      {Array.isArray(error) && (
+        <div id="fingerprint-names" role="alert" className="fingerprint-names">
+          <strong>Check the filenames</strong>
+          <ul>
+            {error.map(({ index, name, suggestion }) => (
+              <li key={index}>
+                File {index + 1} · <bdi>{displayFilename(name)}</bdi>
+                <div>{suggestion
+                  ? <>Try <code>{suggestion}</code></>
+                  : <>Choose a {EXTENSIONS[profile]} file or change the profile.</>}</div>
+              </li>
+            ))}
+          </ul>
+          If you rename a file, do it on your device and select it again. Shelf uses each filename as its catalogue ID.
+          Use up to 64 lowercase letters (a–z), digits, dots, underscores or hyphens.
+          Start with a letter or digit.
+        </div>
+      )}
       <ul>{files.map(f => <li key={f.name}>{f.name} — {f.size.toLocaleString("en-US")} bytes</li>)}</ul>
       <p className="field-hint">Files are read in this browser and are not stored. Nothing is downloaded until you choose to.</p>
       <button type="button" className="btn btn-primary" disabled={running || !files.length} onClick={start}>Fingerprint files</button>{" "}
       {running && <button type="button" className="btn" onClick={cancel}>Cancel fingerprinting</button>}
       <p role="status" aria-live="polite">{status}</p>
       <p aria-live="off">{heartbeat}</p>
-      {error && <p role="alert">{error}</p>}
+      {typeof error === "string" && error && <p role="alert">{error}</p>}
       {result && <div>
         <h2>Catalogue ready</h2>
         <p><strong>{okCount} {okCount === 1 ? "file" : "files"} fingerprinted, {skipped} skipped.</strong>{" "}

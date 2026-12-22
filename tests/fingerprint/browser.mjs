@@ -89,21 +89,51 @@ try {
  // FP-1: refusal must precede reads, worker creation, readiness and exports.
  await evaluate(`(()=>{window.__fpProbe={workers:0,reads:0};const W=window.Worker;window.Worker=class extends W{constructor(...args){super(...args);window.__fpProbe.workers++;}};const slice=File.prototype.slice;File.prototype.slice=function(...args){window.__fpProbe.reads++;return slice.apply(this,args);};})()`);
  const idRefusals=['Foo.go','two words.go','é.go','--flag.go','a'.repeat(62)+'.go'];
- for(const name of idRefusals){
+ const alertSelector='section[aria-labelledby="fingerprint-title"] [role="alert"]'
+ const mixed=['Audit Test Note.go','Second Example.go']
+ const validSibling='valid.go'
+ for(const rejected of [...idRefusals.map(name=>[name]),mixed]){
+  const names=rejected===mixed ? [validSibling,...mixed] : rejected
   const before=await evaluate(`({...window.__fpProbe})`);
-  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File(['package main'],${JSON.stringify(name)}));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
-  await wait(`document.body.innerText.includes('Rename the file before selecting it')`);
+  await evaluate(`(()=>{
+   const d=new DataTransfer()
+   for(const name of ${JSON.stringify(names)}) d.items.add(new File(['package main'],name))
+   document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}))
+  })()`)
+  // A previous refusal can have the same status and introductory text.
+  await wait(`(()=>{
+   const alerts=document.querySelectorAll('${alertSelector}')
+   if(alerts.length!==1) return false
+   const originals=Array.from(alerts[0].querySelectorAll('bdi'),el=>el.textContent)
+   return JSON.stringify(originals)===JSON.stringify(${JSON.stringify(rejected)})
+  })()`)
+  if(rejected===mixed){
+   const feedback=await evaluate(`(()=>{
+    const alert=document.querySelector('${alertSelector}')
+    return {text:alert.textContent,suggestions:Array.from(alert.querySelectorAll('code'),el=>el.textContent)}
+   })()`)
+   assert.deepEqual(feedback.suggestions,['audit-test-note.go','second-example.go'])
+   assert.equal(feedback.text.includes(validSibling),false)
+  }
   assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').disabled`),true);
   assert.equal(await evaluate(`document.querySelector('[role="status"]').textContent`),'Selection refused; no files were read.');
   assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue'||b.textContent==='Download exact configuration')`),false);
   assert.deepEqual(await evaluate(`({...window.__fpProbe})`),before);
  }
  const exact64='a'.repeat(61)+'.go';
+ // A valid 64-character ID must fit the available row both before and after the job.
+ await call('Emulation.setDeviceMetricsOverride',{width:320,height:800,deviceScaleFactor:1,mobile:false});
+ const checkNameWidth=async expected=>assert.deepEqual(await evaluate(`Array.from(
+  document.querySelectorAll('section[aria-labelledby="fingerprint-title"] .panel li')
+ ).filter(el=>el.textContent.includes(${JSON.stringify(exact64)})).map(el=>el.clientWidth>0 && el.scrollWidth<=el.clientWidth)`),expected);
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(validGo)}],${JSON.stringify(exact64)}));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
  await wait(`document.body.innerText.includes('1 file(s) selected. Ready to fingerprint.')`);
+ await checkNameWidth([true]);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').focus()`);await key('Enter');
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
  assert((await evaluate(`document.body.innerText`)).includes(exact64+': ok'));
+ await checkNameWidth([true,true]);
+ await call('Emulation.clearDeviceMetricsOverride');
  // Drop path uses the same File objects, with no input text decoding by the UI.
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(validGo)}],'drop.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
  await wait(`document.body.innerText.includes('drop.go —')`);

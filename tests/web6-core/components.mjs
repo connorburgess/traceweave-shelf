@@ -18,7 +18,7 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
   class FakeWorker{onmessage=null;onerror=null;terminated=0;constructor(){workers.push(this);}postMessage(){}terminate(){this.terminated++;}}
   class FakeURL extends URL{static createObjectURL(blob){lastBlob=blob;return 'blob:unit';}static revokeObjectURL(){}}
   class FakeBlob{constructor(parts){this.bytes=parts[0];}}
-  const context={exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:p==='./MatchingNote.cjs'?{MatchingNote:()=>null,DraftBadge:()=>null}:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob:FakeBlob,TextEncoder,document:{createElement:()=>({click(){downloads++;saved.push({name:this.download,blob:lastBlob});}})},...clock};
+  const context={Error,exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:p==='./MatchingNote.cjs'?{MatchingNote:()=>null,DraftBadge:()=>null}:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob:FakeBlob,TextEncoder,document:{createElement:()=>({click(){downloads++;saved.push({name:this.download,blob:lastBlob});}})},...clock};
   vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock-component.tsx')),context);
   const lease=new CoreJobLease();let tree;
   const render=()=>{cursor=0;tree=context.exports[name]({lease});const pending=effects;effects=[];pending.forEach(fn=>fn());};
@@ -28,6 +28,37 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
   const select=id=>find(n=>n.props?.id===id).props.onChange({target:{files:[{name:id==='fingerprint-files'?'x.go':'x.json',size:1}],value:'x'}});
   const value={bytes:new Uint8Array([1]),config:'{}',catalogueSha256:'x',configSha256:'x',outcomes:[],status:'compared',bodySha256:'x',pairCount:0,preview:'{}',truncated:false,kind:'body',expectedDigest:'x',actualDigest:'x',reproduced:true};
   render();for(const id of selectors){select(id);render();}
+  if (name === 'FingerprintTab' && !lifetime) {
+   const picker = () => find(n => n.props?.id === 'fingerprint-files');
+   const choose = names => {
+    picker().props.onChange({target:{files:names.map(name => ({name,size:1})),value:'selection'}});
+    render();
+   };
+   const alert = () => find(n => n.props?.role === 'alert');
+   const suggestions = () => flatten(alert()).filter(n => n.tag === 'code').map(text);
+   const long = 'a'.repeat(61);
+   choose(['Note.go','note.go','Note.go',long+'a.go',long+'.go','Wrong File.py','other.py']);
+   assert.deepEqual(suggestions(), ['note-2.go','note-3.go','a'.repeat(59)+'-2.go']);
+   assert.match(text(alert()), /Wrong File\.py/);
+   assert.match(text(alert()), /other\.py/);
+   assert.equal(flatten(alert()).filter(n => n.tag === 'bdi').length,5);
+   assert.equal(picker().props['aria-invalid'],true);
+   assert.equal(button(startLabel).props.disabled,true);
+   assert.equal(workers.length,0);
+   choose(['line\n\u202ename.go']);
+   assert.match(text(alert()), /line\\u000a\\u202ename\.go/);
+   choose(['other.py','Bad Name.go']);
+   assert.match(text(alert()), /other\.py: select \.go files/);
+   assert.deepEqual(suggestions(),[]);
+   choose(['same.go','same.go','Bad.go']);
+   assert.match(text(alert()), /Duplicate filename/);
+   assert.deepEqual(suggestions(),[]);
+   select('fingerprint-files');render();
+   assert(!alert());
+   assert.equal(picker().props['aria-invalid'],false);
+   assert.equal(button(startLabel).props.disabled,false);
+   assertions++;
+  }
   button(startLabel).props.onClick();render();assert(lease.busy);assert.equal(workers.length,1);assert.equal(button(startLabel).props.disabled,true);assertions++;
   workers[0].onmessage({data:{result:value}});render();const staleDownload=button(downloadLabel).props.onClick;staleDownload();assert.equal(downloads,1);assertions++;
   // Downloaded bytes are the engine bytes, unchanged; F2 names Fingerprint downloads after the files.
