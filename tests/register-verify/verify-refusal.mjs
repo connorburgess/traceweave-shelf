@@ -12,7 +12,7 @@ function compile(file){return ts.transpileModule(fs.readFileSync(path.join(root,
 let assertions=0;
 try{
  fs.mkdirSync(path.join(tmp,'lib'));
- for(const name of ['core-observation','core-job','verification-summary','input-limits'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
+ for(const name of ['core-observation','core-job','card-display','verify-display','verification-summary','input-limits'])fs.writeFileSync(path.join(tmp,'lib',name+'.cjs'),compile('lib/'+name+'.ts'));
  const {CoreJobLease}=load(path.join(tmp,'lib/core-job.cjs'));
  let slots=[],cursor=0,effects=[];const workers=[];
  const React={useState(initial){const i=cursor++;slots[i]??={value:typeof initial==='function'?initial():initial};return[slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++,old=slots[i];if(!old||!deps||deps.some((v,j)=>v!==old.deps[j]))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});}};
@@ -26,7 +26,7 @@ try{
  const render=()=>{cursor=0;tree=context.exports.VerifyTab({cards:[],policy,preloadedCard:null,lease});const pending=effects;effects=[];pending.forEach(fn=>fn());};
  const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
  const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):typeof n==='string'||typeof n==='number'?String(n):'';
- const find=fn=>all(tree).find(fn),verifyButton=()=>find(n=>n.tag==='button'&&text(n)==='Verify registration bundle');
+ const find=fn=>all(tree).find(fn),verifyButton=()=>find(n=>n.tag==='button'&&text(n)==='Verify record');
  const verification={resultVersion:'test',simulated:false,outcomes:{envelope:'ok',statement:'ok',signatures:[{index:0,keyid:'x',outcome:'valid'}],signerTrust:[{index:0,outcome:'untrusted'}],subjects:[{index:0,outcome:'not-supplied'}],possession:[{index:0,outcome:'not-supplied'}],catalogue:'not-committed',time:[{signatureIndex:0,outcome:'none-valid'}]}};
  const HEADLINE='Signature valid; original file not checked';
  render();
@@ -35,6 +35,10 @@ try{
  verifyButton().props.onClick();render();assert.equal(workers.length,1);assert(lease.busy);
  workers[0].onmessage({data:{result:{twRef:'tw1-test',verification,renderedText:'Record text'}}});render();
  assert(!lease.busy);assert(text(tree).includes(HEADLINE));assertions++;
+ const record=find(n=>n.tag==='details'&&[].concat(n.props.children).some(child=>
+  child?.tag==='summary'&&text(child)==='What the record says (plain text)'));
+ assert(record&&!record.props.open,'record disclosure starts closed');
+ assert.equal(all(record).find(n=>n.tag==='pre')?.props.children,'Record text');assertions++;
  // Another job holds the engine: the second start is refused and changes nothing but a small alert.
  const other=lease.start(()=>new FakeWorker(),{},{phase(){},result(){},error(){}});assert(lease.busy);
  verifyButton().props.onClick();render();

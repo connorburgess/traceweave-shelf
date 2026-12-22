@@ -375,6 +375,7 @@ export function ShelfApp() {
           <RegisterTab
             activeKey={activeKey}
             policy={policy}
+            cards={cards}
             onEnsureKey={handleEnsureKey}
             onCardCreated={handleCardCreated}
             onSigningChange={setRegistering}
@@ -392,6 +393,7 @@ export function ShelfApp() {
             preloadedCard={preloadedVerifyCard}
             lease={coreLease}
             shown={activeTab === "verify"}
+            onOpenKeys={() => setDrawerOpen(true)}
           />
         );
       case "fingerprint":
@@ -477,6 +479,17 @@ export function ShelfApp() {
                 </a>
               </div>
 
+              <a
+                href="https://docs.traceweave.org/docs/concepts#the-ideas-in-plain-words"
+                target="_blank"
+                rel="noreferrer"
+                className="ext-link"
+                aria-label="Help with Shelf terms (opens in a new tab)"
+                title="Shelf terms in plain language"
+                style={{ fontSize: "0.85rem", minHeight: "1.8rem", textDecoration: "underline" }}
+              >
+                Help
+              </a>
               <button
                 ref={keysButtonRef}
                 type="button"
@@ -614,12 +627,28 @@ export function ShelfApp() {
               SEATBELT LABS
             </a>
             <span>© 2026 Seatbelt Labs · Traceweave Shelf · Open, non-commercial, independent.</span>
-            <a href="https://docs.traceweave.org" target="_blank" rel="noreferrer" className="ext-link mono footer-build">
-              Offline WASM registration verifier · traceweave-registration-draft-5
+            <span>Verification runs in your browser.</span>
+            <a
+              href="https://github.com/connorburgess/traceweave-spec/blob/roadmap-v2/spec/registration-record.md"
+              target="_blank"
+              rel="noreferrer"
+              className="ext-link"
+            >
+              Record format (draft 5)
+              <ArrowUpRightIcon size={12} />
             </a>
           </div>
 
-          <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: "0.65rem 1rem", alignItems: "center", flexWrap: "wrap" }}>
+            <a
+              href="https://docs.traceweave.org/docs/concepts#glossary"
+              target="_blank"
+              rel="noreferrer"
+              className="ext-link"
+            >
+              Technical glossary
+              <ArrowUpRightIcon size={12} />
+            </a>
             <a href="https://traceweave.org" target="_blank" rel="noreferrer" className="ext-link">
               traceweave.org
               <ArrowUpRightIcon size={12} />

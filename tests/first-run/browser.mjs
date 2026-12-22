@@ -146,6 +146,7 @@ try {
     await viewport(vp.w, vp.h, vp.mobile);
     await load(origin + '/');
     assert.equal(await evaluate('localStorage.length'), 0, 'fresh storage');
+    await evaluate('document.fonts.ready.then(() => true)');
     const fit = await evaluate(`(() => {
       const what = document.querySelector('.landing-what');
       const steps = Array.from(document.querySelectorAll('.first-steps li'));
@@ -165,6 +166,23 @@ try {
     assert(fit.bottoms.every((b) => b <= fit.vh), `${vp.name}: landing below the fold ${JSON.stringify(fit.bottoms)} > ${fit.vh}`);
     assert.equal(fit.overflow, false, `${vp.name}: horizontal overflow`);
     assert.equal(await evaluate(`!!document.querySelector('.key-notice')`), false, 'no key notice before a key exists');
+    // Help should share the brand row at the tested widths.
+    assert(await evaluate(`(() => {
+      const brand = document.querySelector('header .brand-title').getBoundingClientRect();
+      const help = document.querySelector('header a[href*="/docs/concepts"]').getBoundingClientRect();
+      return help.top < brand.bottom && help.bottom > brand.top;
+    })()`), vp.name + ' help wrapped onto a second row');
+    assert.equal(await evaluate(`document.querySelector('header a[href*="/docs/concepts"]').innerText.trim()`), 'Help');
+    assert(await evaluate(`document.querySelector('footer').innerText.includes('Verification runs in your browser.')`));
+    // Check destinations without leaving the local test page.
+    const help = await evaluate(`Array.from(document.querySelectorAll('header a, footer a'))
+      .filter(a => a.checkVisibility() && (a.pathname === '/docs/concepts' || a.pathname.endsWith('/registration-record.md')))
+      .map(a => [a.getAttribute('aria-label') || a.textContent.trim(), a.href, a.target, a.relList.contains('noreferrer')])`);
+    assert.deepEqual(help, [
+      ['Help with Shelf terms (opens in a new tab)', 'https://docs.traceweave.org/docs/concepts#the-ideas-in-plain-words', '_blank', true],
+      ['Record format (draft 5)', 'https://github.com/connorburgess/traceweave-spec/blob/roadmap-v2/spec/registration-record.md', '_blank', true],
+      ['Technical glossary', 'https://docs.traceweave.org/docs/concepts#glossary', '_blank', true],
+    ]);
     await shot(`${vp.name}-first-screen`);
     counts.firstScreen++;
   }

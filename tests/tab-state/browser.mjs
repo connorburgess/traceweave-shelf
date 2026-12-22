@@ -280,7 +280,7 @@ try {
   await openTab('report-replay');
   await openTab('fingerprint');
   await chooseFiles('#fingerprint-files', [source]);
-  await wait(`${panel}.innerText.includes('1 file(s) selected')`);
+  await wait(`${panel}.innerText.includes('1 file selected')`);
   await evaluate(`${button('Fingerprint files')}.click()`);
   await wait(`${panel}.innerText.includes('Catalogue ready. Review every entry')`);
   await openTab('catalogue-compare');
@@ -310,7 +310,7 @@ try {
   for (const res of held.splice(0)) if (!res.destroyed) res.end(fs.readFileSync(path.join(outDir, 'wasm/tw_wasm.wasm')));
   // The lease is free: Fingerprint can start straight away.
   await chooseFiles('#fingerprint-files', [source]);
-  await wait(`${panel}.innerText.includes('1 file(s) selected')`);
+  await wait(`${panel}.innerText.includes('1 file selected')`);
   await evaluate(`${button('Fingerprint files')}.click()`);
   await wait(`${panel}.innerText.includes('Catalogue ready. Review every entry')`);
   assert(!(await panelText()).includes('Another core job is active'));
