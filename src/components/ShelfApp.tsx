@@ -33,6 +33,7 @@ import { ShelfTab, type RemovedCard } from "./ShelfTab";
 import { VerifyTab } from "./VerifyTab";
 
 import { CoreJobLease } from "@/lib/core-job";
+import { createTestCollector } from "@/lib/test-collector";
 
 type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare" | "report-replay" | "testing";
 
@@ -71,7 +72,11 @@ function hashForTab(tab: TabId): string {
 }
 
 export function ShelfApp() {
-  const [coreLease]=useState(()=>new CoreJobLease());
+  const [coreLease]=useState(()=>{
+    // Replaced at build time (next.config.ts): the normal build keeps only the plain lease.
+    if(process.env.SHELF_TEST_COLLECTOR==="1"){const {sink,finish}=createTestCollector();return new CoreJobLease(sink,finish);}
+    return new CoreJobLease();
+  });
   const [activeTab, updateActiveTab] = useState<TabId>("shelf");
   // Tabs opened at least once stay mounted (hidden when not selected), so leaving a tab
   // keeps its files, pasted text and results. See showTab for what stops on leaving.

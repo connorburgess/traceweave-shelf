@@ -91,8 +91,8 @@ try {
  const records=[];const o=obs.createObservation(1,v=>records.push(v),2,()=>({timeOrigin:10,now:20}));o.emit('read','start',1);o.emit('read','end',1);o.emit('compare','start');
  test('observation','bounded overflow incomplete',()=>{assert.equal(records.length,2);assert.equal(o.coverage,'incomplete');});
  const disabled=obs.createObservation(1,null,1,()=>{throw Error('must not clock');});disabled.emit('read','start');test('observation','null default',()=>assert.equal(disabled.coverage,'disabled'));
- const excessive=[];const cappedObservation=obs.createObservation(1,e=>excessive.push(e),Infinity);for(let i=0;i<300;i++)cappedObservation.emit('read','start');
- test('observation','caller cannot unbound trace',()=>{assert.equal(excessive.length,256);assert.equal(cappedObservation.coverage,'incomplete');});
+ const excessive=[];const cappedObservation=obs.createObservation(1,e=>excessive.push(e),Infinity);for(let i=0;i<600;i++)cappedObservation.emit('read','start');
+ test('observation','caller cannot unbound trace',()=>{assert.equal(excessive.length,512);assert.equal(cappedObservation.coverage,'incomplete');});
  const invalidOperation=[];const invalidId=obs.createObservation('SECRET',e=>invalidOperation.push(e));invalidId.emit('read','start');test('observation','non-numeric operation rejected',()=>{assert.equal(invalidOperation.length,0);assert.equal(invalidId.coverage,'incomplete');});
  const bad=obs.createObservation(1,()=>{throw Error('sink');});test('observation','throw isolated',()=>{assert.doesNotThrow(()=>bad.emit('read','start'));assert.equal(bad.coverage,'incomplete');});
  let recursive;recursive=obs.createObservation(2,()=>recursive.emit('copy','start'));recursive.emit('read','start');test('observation','recursive sink disabled',()=>assert.equal(recursive.coverage,'incomplete'));
@@ -100,6 +100,23 @@ try {
  test('observation','whitelist fields only',()=>assert.deepEqual(Object.keys(sanitized[0]).sort(),['operationId','sequence','context','stage','edge','bytes','timeOrigin','now'].sort()));
  s.accept({operationId:4,stage:'read',edge:'end',timeOrigin:0,now:0});test('observation','foreign operation ignored',()=>assert.equal(sanitized.length,1));
  s.emit('filename-secret','end');test('observation','arbitrary stage refused',()=>assert.equal(s.coverage,'incomplete'));
+ // A cut-off record is reported at once, even if the job is then cancelled and sends no result.
+ {
+  const previous=process.env.SHELF_TEST_COLLECTOR;
+  try {
+   delete process.env.SHELF_TEST_COLLECTOR;
+   const silent=[];obs.workerObservation({coreOperationId:1,coreObserve:true},m=>silent.push(m)).emit('read','start');
+   test('observation','a normal build worker never records',()=>assert.deepEqual(silent,[]));
+   process.env.SHELF_TEST_COLLECTOR='1';
+   const posted=[],w=obs.workerObservation({coreOperationId:1,coreObserve:true},m=>posted.push(m));for(let i=0;i<600;i++)w.emit('read','start');
+   test('observation','worker overflow posted once',()=>{assert.equal(posted.length,513);assert.deepEqual(posted.at(-1),{observationCoverage:'incomplete'});});
+   const some=[],l=obs.workerObservation({coreOperationId:1,coreObserve:true},m=>some.push(m)),fromLoader=obs.loaderObserver(l);for(let i=0;i<256;i++)fromLoader({stage:'copy',edge:'start',bytes:1});
+   test('observation','loader limit reached is incomplete',()=>{assert.equal(l.coverage,'incomplete');assert.deepEqual(some.at(-1),{observationCoverage:'incomplete'});});
+   const ends=[],seen=[],recorded=new CoreJobLease(e=>seen.push(e),(id,coverage)=>{ends.push([id,coverage]);throw Error('finish');});
+   for(const cut of [false,true]){const rw=worker(),rj=recorded.start(()=>rw,{},{phase(){},result(){},error(){}});if(cut)rw.onmessage({data:{observationCoverage:'incomplete'}});rj.cancel();}
+   test('observation','each job ends with its coverage',()=>{assert.deepEqual(ends,[[1,'partial'],[2,'incomplete']]);assert.deepEqual(seen.map(e=>e.stage),['cancel','terminate','ready']);assert(!recorded.busy);});
+  } finally {if(previous===undefined)delete process.env.SHELF_TEST_COLLECTOR;else process.env.SHELF_TEST_COLLECTOR=previous;}
+ }
  // Existing WASM, fixed small Go case: observed/throwing/reentrant callbacks preserve bytes/errors.
  fs.copyFileSync(path.join(root,'public/wasm/tw-wasm.js'),path.join(tmp,'loader.mjs'));
  const {loadTraceweave}=await import(pathToFileURL(path.join(tmp,'loader.mjs'))),binary=fs.readFileSync(path.join(root,'public/wasm/tw_wasm.wasm')),config=profiles.getExtractionConfigJson('go-tokens'),items=[{id:'x.go',bytes:'package main\nfunc Sum(a,b int)int{return a+b}\n'}];

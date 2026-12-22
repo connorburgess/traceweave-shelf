@@ -62,6 +62,14 @@ jobs:
         run: node tests/shelf-cards/browser.mjs
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      # A second build, in its own directory, that records job phases for the test. out/ stays the normal build.
+      - name: Test-build collector (job phases, engine memory, none in the normal build)
+        if: ${{ !cancelled() }}
+        run: |
+          SHELF_TEST_COLLECTOR=1 npm run build
+          node tests/core-collector/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       # Without TRACEWEAVE_CLI these three use the pinned WASM under Node as the oracle (tests/support/engine-oracle.mjs).
       - name: Fingerprint
         if: ${{ !cancelled() }}
