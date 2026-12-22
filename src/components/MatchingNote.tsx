@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 
 /**
  * The one limits block for each matching page (Compare, Fingerprint,
@@ -16,9 +16,11 @@ export function MatchingNote({
   /** Pages whose download is a comparison report body. */
   bodyBytes?: boolean;
 }) {
+  // Tabs stay in the page once opened, so each copy of this note needs its own heading ID.
+  const titleId = useId();
   return (
-    <section className="limits-block" aria-labelledby="matching-note-title" style={{ marginTop: "1.25rem" }}>
-      <h2 id="matching-note-title" className="limits-title" style={{ fontWeight: 400 }}>
+    <section className="limits-block" aria-labelledby={titleId} style={{ marginTop: "1.25rem" }}>
+      <h2 id={titleId} className="limits-title" style={{ fontWeight: 400 }}>
         What a match does not show
       </h2>
       <p>A fingerprint or a match is not proof of ownership, authorship or copying.</p>

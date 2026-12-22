@@ -23,6 +23,12 @@ export interface FingerprintOutput {
 /** Lets the picker explain filename errors without parsing worker messages. */
 export class SourceNameError extends Error {}
 
+// Keep line breaks and direction controls in a filename from rearranging the alert.
+export function displayFilename(name: string): string {
+  return name.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,
+    ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`) || "(empty name)";
+}
+
 export function isSourceName(name: string): boolean {
   return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name);
 }

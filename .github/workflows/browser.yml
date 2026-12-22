@@ -86,3 +86,8 @@ jobs:
         run: node tests/report-replay/browser.mjs
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - name: Matching flows (focus, source files picker, named refusals, unique IDs)
+        if: ${{ !cancelled() }}
+        run: node tests/matching-flows/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome

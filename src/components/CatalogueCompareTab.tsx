@@ -15,9 +15,9 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   const [result,setResultState] = useState<CatalogueComparisonResult|null>(null);
   const currentResult=useRef<CatalogueComparisonResult|null>(null);
   function setResult(value:CatalogueComparisonResult|null){currentResult.current=value;setResultState(value);}
-  const {busy,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select the catalogues to compare.");
+  const {busy,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select the catalogues to compare.");
   const [error,setError] = useState("");
-  const [refusals,setRefusals]=useState<Partial<Record<DocumentKey,string>>>({});
+  const [refusals,setRefusals]=useState<Partial<Record<DocumentKey|"sources",string>>>({});
   // K1: the reference catalogue's profile picks Shelf's shipped comparison configuration, if there is one.
   const [profile,setProfile]=useState<CatalogueProfile>({state:"none"});
   const [shippedConfig,setShippedConfig]=useState<File|null>(null);
@@ -55,6 +55,19 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
     setSelection(s=>({...s,[key]:accepted}));
     setRefusals(previous=>({...previous,[key]:refusal}));
     if(accepted&&key==="reference")void detectProfile(accepted);
+  }
+  function selectSources(files:File[]) {
+    if (busy) return;
+    invalidate();
+    let accepted=files, refusal="";
+    try {admitCandidateSourceMetadata(files);}
+    catch(err) {
+      accepted=[];
+      refusal=err instanceof Error&&err.message?err.message:"Source selection refused before reading.";
+      setStatus("Files refused. Check the highlighted field.");
+    }
+    setSelection(s=>({...s,sources:accepted}));
+    setRefusals(previous=>({...previous,sources:refusal}));
   }
   const ownConfig=selection.comparisonConfig;
   const comparisonConfig=ownConfig??shippedConfig;
@@ -94,6 +107,28 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       {refusal&&<p className="field-error" role="alert" id={`${id}-error`}>{refusal}{key==="comparisonConfig"&&` ${configAfterRefusal()}`}</p>}
     </div>;
   }
+  /** Same design as field(), for several files. The list holds only files Shelf accepted. */
+  function sourcesField(){
+    const id="catalogue-sources", files=selection.sources, refusal=refusals.sources;
+    return <div className="catalogue-file">
+      <label id={`${id}-label`} className="field-label" htmlFor={`${id}-choose`}>Candidate source files (one profile; unique filenames)</label>
+      <input id={id} hidden type="file" multiple aria-label="Candidate source files" disabled={busy} onChange={e=>{
+        const chosen=Array.from(e.target.files??[]);
+        // Reset so choosing the same files again still fires a change.
+        e.target.value="";
+        if(chosen.length)selectSources(chosen);
+      }} />
+      <div className="catalogue-file-row">
+        <button type="button" className="btn" id={`${id}-choose`} disabled={busy}
+          aria-labelledby={`${id}-action ${id}-label`}
+          aria-describedby={refusal?`${id}-selection ${id}-error`:`${id}-selection`}
+          onClick={()=>document.getElementById(id)?.click()}><span id={`${id}-action`}>Choose files</span></button>
+        <span id={`${id}-selection`} aria-live="polite">{files.length?`${files.length} ${files.length===1?"file":"files"} selected`:"No files selected"}</span>
+      </div>
+      {refusal&&<p className="field-error" role="alert" id={`${id}-error`}>{refusal}</p>}
+      {files.length>0&&<ul>{files.map(f=><li key={f.name}>{f.name} — {f.size} bytes</li>)}</ul>}
+    </div>;
+  }
   /** With no custom configuration, Shelf falls back to the one it ships for the reference profile, if any. */
   function configAfterRefusal(){
     if(profile.state==="none")return "Unless you choose another file, Shelf will use its own configuration if it has one for the reference catalogue\u2019s profile.";
@@ -125,17 +160,12 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       <select id="catalogue-path" className="input" disabled={busy} value={selection.mode} onChange={e=>{invalidate();resetProfile();setRefusals({});setSelection({...empty,mode:e.target.value as CompareFiles["mode"]});}}>
         <option value="catalogues">Two catalogues</option><option value="sources">Catalogue and source files</option>
       </select>
-      <p className="field-hint">Catalogues up to 4 MB, configurations up to 64 KB, up to 32 source files of 1 MB each. Choosing a new catalogue or configuration replaces the previous one, even if the new file is refused.</p>
+      <p className="field-hint">Catalogues up to 4 MB, configurations up to 64 KB, up to 32 source files of 1 MB each. Choosing a new catalogue, configuration or set of source files replaces the previous one, even if the new one is refused.</p>
       {field("reference","Reference catalogue")}
       {configNote()}
       {selection.mode==="catalogues"?field("candidate","Candidate catalogue"):<>
         {field("extractionConfig","Candidate extraction configuration (exact bytes)")}
-        <label className="field-label" htmlFor="catalogue-sources">Candidate source files (one profile; unique filenames)</label>
-        <input id="catalogue-sources" type="file" multiple disabled={busy} onChange={e=>{
-          invalidate();const files=Array.from(e.target.files??[]);
-          try {admitCandidateSourceMetadata(files);setSelection(s=>({...s,sources:files}));}
-          catch(err){setSelection(s=>({...s,sources:[]}));setError(err instanceof Error?err.message:"Source selection refused before reading.");}
-        }}/><ul>{selection.sources.map(f=><li key={f.name}>{f.name} — {f.size} bytes</li>)}</ul>
+        {sourcesField()}
       </>}
       <details className="verification-details" style={{ marginBottom: "1rem" }}>
         <summary>Advanced: use your own comparison configuration</summary>
@@ -144,9 +174,9 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
         {field("comparisonConfig","Comparison configuration (exact bytes)")}
       </details>
       <p className="field-hint">Files are used exactly as given and compared in this browser; nothing is stored. A configuration that needs a suppression catalogue is rejected here. Downloads may reveal filenames, digests, spans and fingerprints, so check them before sharing.</p>
-      <button type="button" className="btn btn-primary" disabled={busy} onClick={start}>Compare catalogue inputs</button>{" "}
-      {busy&&<button type="button" className="btn" onClick={cancel}>Cancel catalogue comparison</button>}
-      <p role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert">{error}</p>}
+      <button ref={startButton} type="button" className="btn btn-primary" disabled={busy} onClick={start}>Compare catalogue inputs</button>{" "}
+      {busy&&<button ref={cancelButton} type="button" className="btn" onClick={cancel}>Cancel catalogue comparison</button>}
+      <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert">{error}</p>}
       {result&&<div>
         {result.status==="rejected"?<>
           <h2>The engine could not compare these files</h2>

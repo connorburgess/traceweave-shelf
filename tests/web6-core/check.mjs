@@ -41,7 +41,7 @@ try {
  test('admission','Voptional suppression charged',()=>assert.throws(()=>vr.admitReplay({...validV,loaded:f('l',4194304),reference:f('r',4194302),suppression:f('s',1)}),/Combined replay/));
  test('admission','output separate',()=>{assert.equal(limits.REPORT_LIMIT,4194304);assert.equal(limits.OUTPUT_LIMIT,8388608);});
  test('admission','Fgenerated cap is postconstruction mock',()=>assert.throws(()=>fp.buildFingerprint({buildCatalogueFromSources:()=>({byteLength:4194305}),clearOutput(){}},'go-tokens',[{name:'a.go',bytes:new Uint8Array(1)}]),/Catalogue exceeds/));
- test('admission','Cderivedcap mock',()=>assert.throws(()=>cc.candidateFromSources({validate:()=>({ok:true}),buildCatalogueFromSources:()=>({byteLength:4194305}),clearOutput(){}},Buffer.from(profiles.getExtractionConfigJson('go-tokens')),[{name:'a.go',bytes:new Uint8Array(1)}]),/Catalogue exceeds/));
+ test('admission','Cderivedcap mock',()=>assert.throws(()=>cc.candidateFromSources({validate:()=>({ok:true}),buildCatalogueFromSources:()=>({byteLength:4194305}),clearOutput(){}},Buffer.from(profiles.getExtractionConfigJson('go-tokens')),[{name:'a.go',bytes:new Uint8Array(1)}]),/Candidate catalogue built from your source files exceeds/));
  // Real worker orchestration with mocked engine/import and read spies, no WASM execution.
  const code=compile('workers/catalogue-compare.worker.ts');
  for(const scenario of ['extension','cap','invalid-config','unsupported-profile','valid']) {
