@@ -20,6 +20,6 @@ Register still uses the main-thread path (`runOfflineVerify`). Its Stop and rece
 - byte identity: for every frozen profile's sample pair (both directions, self-compare, default names, an oversized input and an unknown profile) and for the public registration fixture across trust, original-file, mismatch, empty-file, simulated and malformed cases, the worker's message serialises identically to the pre-worker `src/lib/wasm.ts` (`BASELINE_REVISION`, default `e3315ff`) on the pinned WASM, errors included;
 - component lifecycle with mocked React and Worker: Start acquires the lease, a second Start starts nothing, Cancel terminates the worker and late results are ignored, a tab change (`lease.stopRunning()`, which also shows why the job stopped and keeps finished results) and unmount cancel, a profile change cancels, and limit refusals start no worker.
 
-`node tests/text-verify-focus/browser.mjs` needs only Chrome and a build. It checks focus in both tabs, 320 px width and an axe scan, and that links in running text are underlined in light and dark themes on every tab and in Keys & Backup. Made-up text and the public test key only.
+`node tests/text-verify-focus/browser.mjs` needs only Chrome and a build. It checks focus in both tabs and in Register, that Cancel shows only while a job runs, 320 px width and an axe scan, and that links in running text are underlined in light and dark themes on every tab and in Keys & Backup. Made-up text and the public test key only.
 
 The `test:legacy-workers` checks are code tests, not browser or WEB.6 measurements.

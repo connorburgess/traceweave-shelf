@@ -707,6 +707,7 @@ export function VerifyTab({
                 className="btn"
                 disabled={!running}
                 hidden={!running}
+                style={running ? undefined : { display: "none" }}
                 onClick={() => {
                   invalidate();
                   setStatus("Cancelled. No result from this check.");

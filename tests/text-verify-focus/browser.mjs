@@ -1,5 +1,7 @@
-/** Headless Chrome checks for Compare text and Verify registration, and for links in running text:
+/** Headless Chrome checks for Compare text, Verify registration and Register, and for links in running text:
  * - keyboard focus after Start, Cancel, completion, an error, Clear and Dismiss;
+ * - Register: focus while and after signing, Register another work, Insert sample text, Dismiss error;
+ * - Cancel is not shown while nothing runs;
  * - links inside a sentence are underlined in both themes; navigation, buttons and the footer are not.
  * Serves the static export in out/ (or SHELF_RENDER_ROOT). Text is made up and the only key is the public test key.
  * Chrome can reach nothing but this server. Every case runs even if an earlier one failed.
@@ -145,6 +147,12 @@ try {
 
   for (const flow of flows) {
     await open(flow.panel); await flow.prepare();
+    // Not ${button()}, which skips hidden buttons: a class can still show one.
+    const cancelShown = () => evaluate(`Array.from(${PANEL}.querySelectorAll('button')).some(b=>b.textContent.trim()===${JSON.stringify(flow.cancel)}&&b.getClientRects().length>0)`);
+    await check(flow.name + ': Cancel is shown only while a job runs', async () => {
+      await shot(flow.panel + '-idle'); assert.equal(await cancelShown(), false, 'before'); await startHeld(flow);
+      assert.equal(await cancelShown(), true, 'running'); await finish(flow); assert.equal(await cancelShown(), false, 'after');
+    });
     await check(flow.name + ': focus after Start, then completion', async () => {
       await startHeld(flow); await shot(flow.panel + '-running');
       assert.equal(await place(), 'status');
@@ -219,9 +227,53 @@ try {
   });
 
   // Register signs in the page with the test key; the card it saves fills the Shelf list on Verify.
-  await open('register'); await evaluate(`${button('Paste text')}.click()`); await settle(); await type('#reg-text', LINE);
-  await wait(`!${button('Sign & save to Shelf')}.disabled`); await evaluate(`${button('Sign & save to Shelf')}.click()`);
-  await wait(`${PANEL}.innerText.includes('Saved to your Shelf')`);
+  await open('register');
+  const SIGN = button('Sign & save to Shelf'), SAVED = `${PANEL}.innerText.includes('Saved to your Shelf')`;
+  const onFile = () => evaluate(`document.activeElement===document.querySelector('#panel-register .dropzone')`);
+  const cardCount = () => evaluate(`JSON.parse(localStorage.getItem('tw_shelf_cards_v1')||'[]').length`);
+  const dismiss = async () => { await wait(`!!${button('Dismiss error')}`); await focus(button('Dismiss error')); await press('Enter'); assert.equal(await evaluate(`!!${button('Dismiss error')}`), false); };
+  await check('Register: focus after Dismiss error for a refused file', async () => {
+    await select('#panel-register input[type="file"]', [write('empty.txt', '')]); await dismiss(); await shot('register-dismissed');
+    assert(await onFile(), 'on the file picker, not ' + await place());
+  });
+  await check('Register: focus after Insert sample text', async () => {
+    await evaluate(`${button('Paste text')}.click()`); await settle(); await focus(button('Insert sample text')); await press('Enter');
+    assert.equal(await place(), 'reg-text');
+  });
+  await evaluate(`${button('Paste text')}.click()`); await settle(); await type('#reg-text', LINE); await wait(`!${SIGN}.disabled`);
+  await check('Register: focus after Dismiss error for a refused file name', async () => {
+    const name = await evaluate(`document.querySelector('#reg-subject').value`);
+    await type('#reg-subject', 'Not Allowed.txt'); await focus(SIGN); await press('Enter');
+    try { await dismiss(); assert.equal(await place(), 'reg-subject'); } finally { await type('#reg-subject', name); }
+  });
+  await check('Register: focus when signing fails, then after Dismiss error', async () => {
+    // Held, so the page is seen while it signs; then refused before anything is signed.
+    await evaluate(`(()=>{const real=crypto.subtle.sign;crypto.subtle.sign=()=>new Promise((_,no)=>{window.__refuse=()=>{crypto.subtle.sign=real;no(Error('Made-up signing failure.'));};});})()`);
+    await focus(SIGN); await press('Enter'); await wait('!!window.__refuse'); await settle();
+    const during = await place(); await shot('register-signing'); await evaluate('window.__refuse()'); await wait(`!!${button('Dismiss error')}`); await settle();
+    await shot('register-failed'); assert.equal(during, 'status', 'while signing'); assert.equal(await place(), 'status', 'after the failure');
+    assert.equal(await statusText(), 'Signing did not finish.'); assert.equal(await cardCount(), 0);
+    await dismiss(); assert.equal(await place(), 'Sign & save to Shelf'); assert.equal(await statusText(), '');
+  });
+  if (await evaluate(`!!${button('Dismiss error')}`)) await evaluate(`${button('Dismiss error')}.click()`);
+  await check('Register: focus after signing', async () => {
+    await focus(SIGN); await press('Enter'); await wait(SAVED); await settle(); await evaluate(`${SIGN}.scrollIntoView({block:'center'})`); await shot('register-signed');
+    assert.equal(await place(), 'status'); assert.equal(await statusText(), 'Signing finished.'); assert.equal(await cardCount(), 1);
+    await press('Enter'); assert.equal(await cardCount(), 1, 'a second Enter does not sign again');
+  });
+  await check('Register: axe and 320 px after signing', async () => {
+    await width(320); await shot('register-signed-320'); assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth`), 'no sideways scroll');
+    assert.deepEqual(await evaluate(`axe.run(${PANEL},{runOnly:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}).then(r=>r.violations.map(v=>v.id+': '+v.nodes.map(n=>n.target.join(' ')).join(', ')))`), []);
+  });
+  await width(1280);
+  await check('Register: focus after Register another work, with text and with a file', async () => {
+    await focus(button('Register another work')); await press('Enter'); assert.equal(await place(), 'reg-text'); assert.equal(await statusText(), '');
+    await evaluate(`${button('Drop or pick file')}.click()`); await settle(); await select('#panel-register input[type="file"]', [original]);
+    await wait(`!${SIGN}.disabled`); await focus(SIGN); await press('Enter'); await wait(SAVED); await settle();
+    await focus(button('Register another work')); await press('Enter'); await shot('register-another'); assert(await onFile(), 'on the file picker, not ' + await place());
+  });
+  if (await evaluate(`!!${button('Register another work')}`)) await evaluate(`${button('Register another work')}.click()`);
+  if (!await cardCount()) throw Error('no card for the Shelf list');
   await open(verify.panel);
   await check('Verify registration: focus after picking a card from the Shelf list', async () => {
     assets = 'hold'; await focus(`document.querySelector('#verify-shelf-select')`);
