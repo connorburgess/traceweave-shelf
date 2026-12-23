@@ -96,6 +96,11 @@ function hasBadInput(el: HTMLInputElement | null | undefined): boolean {
   return Boolean(el?.validity?.badInput);
 }
 
+/** Before a control is disabled or removed: move focus on, but only if it holds focus. */
+function moveFocus(leaving: HTMLElement | null, to: HTMLElement | null) {
+  if (leaving?.contains(document.activeElement)) to?.focus();
+}
+
 export function RegisterTab({
   activeKey,
   policy,
@@ -145,6 +150,18 @@ export function RegisterTab({
   const createdDateRef = useRef<HTMLInputElement | null>(null);
   const createdTimeRef = useRef<HTMLInputElement | null>(null);
   const aiToolRef = useRef<HTMLInputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const filePickerRef = useRef<HTMLDivElement | null>(null);
+  const textInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const signButtonRef = useRef<HTMLButtonElement | null>(null);
+  const signStatusRef = useRef<HTMLParagraphElement | null>(null);
+  const dismissRef = useRef<HTMLButtonElement | null>(null);
+  const anotherRef = useRef<HTMLButtonElement | null>(null);
+  const sampleTextRef = useRef<HTMLButtonElement | null>(null);
+  /** The control the shown error is about; Dismiss error returns there. Null means the file or text. */
+  const errorSource = useRef<React.RefObject<HTMLElement | null> | null>(null);
+  // The error that ended the last signing attempt, so the status line does not describe another error.
+  const [signFailure, setSignFailure] = useState<string | null>(null);
 
   const claimedFor = (partial: { date: boolean; time: boolean }): ClaimedDateResult =>
     partial.date
@@ -158,6 +175,14 @@ export function RegisterTab({
   const aiToolAllowed = aiDeclared !== "none" && aiDeclared !== "no-generative-ai";
   const aiToolError =
     aiToolAllowed && aiTool.trim() && !AI_TOOL_PATTERN.test(aiTool.trim()) ? AI_TOOL_MESSAGE : null;
+
+  /** Where the work goes in: the file picker or the text box, whichever is shown. */
+  const contentInput = () => filePickerRef.current ?? textInputRef.current;
+
+  const dismissError = () => {
+    moveFocus(dismissRef.current, errorSource.current?.current ?? contentInput());
+    setError(null);
+  };
 
   const resetCreatedDateState = () => {
     // A half-typed native value reads as "", so React would not reset it; clear the elements too.
@@ -179,6 +204,7 @@ export function RegisterTab({
 
   const resetForm = () => {
     if (signingGuard.current) return;
+    moveFocus(anotherRef.current, contentInput());
     fileRead.current++;
     fileReadPending.current = false;
     setReadingFile(false);
@@ -236,6 +262,7 @@ export function RegisterTab({
 
   const handleFileSelected = async (file: File) => {
     if (signingGuard.current) return;
+    errorSource.current = null;
     setError(null);
     setCreatedCard(null);
     setConfirmDuplicate(false);
@@ -321,6 +348,7 @@ export function RegisterTab({
     setIsDragging(false);
     const dropped = e.dataTransfer.files;
     if (dropped && dropped.length > 1) {
+      errorSource.current = null;
       setError("Register accepts one file at a time. Drop a single file.");
       return;
     }
@@ -383,6 +411,7 @@ export function RegisterTab({
     e.preventDefault();
     if (signingGuard.current) return;
     if (createdCard) return;
+    errorSource.current = null;
     setError(null);
 
     // Also cover a read started before React commits the next render.
@@ -410,6 +439,7 @@ export function RegisterTab({
 
     setSubjectTouched(true);
     if (labelError) {
+      errorSource.current = subjectInputRef;
       setError("Check the file name in the record before signing.");
       subjectInputRef.current?.focus();
       return;
@@ -421,6 +451,7 @@ export function RegisterTab({
     const trimmedTool = aiTool.trim();
     if (aiToolError) {
       setAiToolTouched(true);
+      errorSource.current = aiToolRef;
       setError("Check the AI tool identifier before signing.");
       aiToolRef.current?.focus();
       return;
@@ -433,7 +464,8 @@ export function RegisterTab({
     if (!claim.ok) {
       setCreatedTouched(true);
       setError("Check the date you made it before signing, or clear it.");
-      (claim.field === "time" ? createdTimeRef : createdDateRef).current?.focus();
+      errorSource.current = claim.field === "time" ? createdTimeRef : createdDateRef;
+      errorSource.current.current?.focus();
       return;
     }
     const normalizedCreatedAt = claim.value;
@@ -447,6 +479,9 @@ export function RegisterTab({
           };
 
     signingGuard.current = true;
+    // Every field is disabled while signing, and Sign stays disabled once the record is saved.
+    moveFocus(formRef.current, signStatusRef.current);
+    setSignFailure(null);
     setIsDragging(false);
     setSigning(true);
     onSigningChange?.(true);
@@ -496,7 +531,10 @@ export function RegisterTab({
       setCreatedCard(card);
       setConfirmDuplicate(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Local signing failed.");
+      const message = err instanceof Error ? err.message : "Local signing failed.";
+      errorSource.current = signButtonRef;
+      setError(message);
+      setSignFailure(message);
     } finally {
       signingGuard.current = false;
       setSigning(false);
@@ -524,6 +562,13 @@ export function RegisterTab({
 
   const hasInput = Boolean(activeBytes && activeBytes.byteLength > 0);
   const duplicateBlocked = Boolean(duplicateCard && !createdCard && !confirmDuplicate);
+  const signStatus = signing
+    ? "Signing in this browser…"
+    : createdCard
+      ? "Signing finished."
+      : error !== null && error === signFailure
+        ? "Signing did not finish."
+        : "";
   const signDisabled = Boolean(createdCard) || signing || readingFile || !hasInput || duplicateBlocked;
 
   return (
@@ -544,6 +589,7 @@ export function RegisterTab({
 
       <div className="workbench-grid">
         <form
+          ref={formRef}
           className="panel"
           aria-busy={signing}
           noValidate
@@ -589,11 +635,13 @@ export function RegisterTab({
             </button>
             {inputMode === "text" && !textInput && (
               <button
+                ref={sampleTextRef}
                 type="button"
                 className="btn btn-sm btn-ghost"
                 style={{ marginLeft: "auto" }}
                 onClick={() => {
                   if (signingGuard.current) return;
+                  moveFocus(sampleTextRef.current, textInputRef.current);
                   setTextInput(DEFAULT_SAMPLE_TEXT);
                   setCreatedCard(null);
                   setConfirmDuplicate(false);
@@ -627,6 +675,7 @@ export function RegisterTab({
                 }}
               />
               <div
+                ref={filePickerRef}
                 className={`dropzone${isDragging ? " dropzone-active" : ""}`}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -670,6 +719,7 @@ export function RegisterTab({
               </label>
               <textarea
                 id="reg-text"
+                ref={textInputRef}
                 className="textarea mono"
                 aria-describedby="reg-text-hint"
                 value={textInput}
@@ -990,7 +1040,7 @@ export function RegisterTab({
                 fontSize: "0.84rem",
               }}
             >
-              <div className="error-feedback"><span>{error}</span><button type="button" className="btn btn-sm" onClick={() => setError(null)}>Dismiss error</button></div>
+              <div className="error-feedback"><span>{error}</span><button ref={dismissRef} type="button" className="btn btn-sm" onClick={dismissError}>Dismiss error</button></div>
             </div>
           )}
 
@@ -1045,6 +1095,7 @@ export function RegisterTab({
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
                 {createdCard && (
                   <button
+                    ref={anotherRef}
                     type="button"
                     className="btn btn-primary"
                     onClick={resetForm}
@@ -1053,6 +1104,7 @@ export function RegisterTab({
                   </button>
                 )}
                 <button
+                  ref={signButtonRef}
                   type="submit"
                   className={createdCard ? "btn" : "btn btn-primary"}
                   disabled={signDisabled}
@@ -1069,6 +1121,9 @@ export function RegisterTab({
               )}
             </div>
           </div>
+          <p ref={signStatusRef} tabIndex={-1} role="status" aria-live="polite" style={{ margin: signStatus ? "0.75rem 0 0" : 0, fontSize: "0.88rem" }}>
+            {signStatus}
+          </p>
           </fieldset>
         </form>
 

@@ -10,7 +10,7 @@ import type { CompareBodyJson, CompareProfileId, CompareRegion } from "@/lib/typ
 import { COMPARE_PROFILES } from "@/lib/wasm";
 import type { OfflineCompareInput, OfflineCompareOutput } from "@/lib/wasm";
 import type { CoreJobLease } from "@/lib/core-job";
-import { useCoreJob } from "@/lib/use-core-job";
+import { moveFocus, useCoreJob } from "@/lib/use-core-job";
 import { ArrowUpRightIcon } from "./Icons";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
 
@@ -313,7 +313,10 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
   const [confirmSample, setConfirmSample] = useState(false);
   // The engine runs in a worker under the app's job lease: one job at a time,
   // Cancel, stale results ignored, and cancelled on tab change or unmount.
-  const { busy: running, invalidate, run } = useCoreJob(lease, "");
+  const { busy: running, startButton, cancelButton, statusMessage, status, setStatus, invalidate, run } = useCoreJob(lease, "");
+  const resultPanel = useRef<HTMLDivElement>(null);
+  const sampleButton = useRef<HTMLButtonElement>(null);
+  const sampleQuestion = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [report, setReportState] = useState<OfflineCompareOutput | null>(null);
   const currentReport = useRef<OfflineCompareOutput | null>(null);
@@ -362,18 +365,24 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
     setConfirmSample(false);
     setReport(null);
     setError(null);
+    setStatus("");
   };
 
   const isUntouched =
     (!refText.trim() && !candText.trim()) ||
     Object.values(COMPARE_PROFILES).some((p) => p.sampleRef === refText && p.sampleCand === candText);
 
+  const closeSampleQuestion = () => {
+    moveFocus(sampleQuestion.current, sampleButton.current);
+    setConfirmSample(false);
+  };
+
   const loadSample = () => {
     setRefName(spec.sampleRefName);
     setRefText(spec.sampleRef);
     setCandName(spec.sampleCandName);
     setCandText(spec.sampleCand);
-    setConfirmSample(false);
+    closeSampleQuestion();
     setError(null);
   };
 
@@ -385,6 +394,7 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
   const handleRunCompare = () => {
     if (running) return;
     setError(null);
+    setStatus("");
     if (!refText.trim() || !candText.trim()) {
       setError("Provide both a Reference and a Candidate input to compare.");
       return;
@@ -430,12 +440,21 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
         setReport(out);
         setCompared(ranOn);
         setHighlightMode(null);
+        setStatus("Comparison finished. The result is below.");
       },
       (message) => {
+        moveFocus(resultPanel.current, statusMessage.current);
         setReport(null);
         setError(message);
+        setStatus("No result from this comparison.");
       },
+      () => setStatus("Comparing the two texts…"),
     );
+  };
+
+  const handleCancel = () => {
+    invalidate();
+    setStatus("Cancelled. That comparison produced no result.");
   };
 
   const handleDownload = () => {
@@ -559,7 +578,7 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
               </button>
             ))}
           </div>
-          <button type="button" className="btn btn-sm" onClick={handleTrySample} aria-describedby="cmp-sample-hint">
+          <button ref={sampleButton} type="button" className="btn btn-sm" onClick={handleTrySample} aria-describedby="cmp-sample-hint">
             Try a sample
           </button>
         </div>
@@ -569,6 +588,7 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
         </div>
         {confirmSample && (
           <div
+            ref={sampleQuestion}
             role="group"
             aria-label="Replace your text with the sample?"
             style={{ marginTop: "0.65rem", display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", fontSize: "0.86rem" }}
@@ -577,7 +597,7 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
             <button type="button" className="btn btn-sm" onClick={loadSample}>
               Replace with sample
             </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirmSample(false)}>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={closeSampleQuestion}>
               Keep my text
             </button>
           </div>
@@ -592,6 +612,7 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
 
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1.25rem" }}>
         <button
+          ref={startButton}
           type="button"
           className="btn btn-primary"
           disabled={running || !refText.trim() || !candText.trim()}
@@ -601,16 +622,20 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
           <ArrowUpRightIcon size={14} />
         </button>
         <button
+          ref={cancelButton}
           type="button"
           className="btn"
           disabled={!running}
           hidden={!running}
           style={running ? undefined : { display: "none" }}
-          onClick={invalidate}
+          onClick={handleCancel}
         >
           Cancel comparison
         </button>
       </div>
+      <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite" style={{ margin: status ? "0 0 1rem" : 0, fontSize: "0.88rem" }}>
+        {status}
+      </p>
 
       {error && (
         <div
@@ -630,7 +655,7 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
       )}
 
       {report && summary && (
-        <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "1rem", minWidth: 0 }}>
+        <div ref={resultPanel} className="panel" style={{ display: "flex", flexDirection: "column", gap: "1rem", minWidth: 0 }}>
           <div role="status" aria-live="polite">
             <h2 style={{ margin: 0, fontSize: "1.05rem" }}>{summary.headline}</h2>
             {summary.modes.length > 0 && (
