@@ -20,7 +20,10 @@ export function workerSource(root: string, testCollector: boolean): string {
       fileName: file,
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, removeComments: true, allowJs: true },
     });
-    const code = outputText.replace(/\brequire\("([^"]+)"\)/g, (_, specifier: string) => {
+    // As Next does for the page: the value goes in, and the name does not stay in the build.
+    const fixed = outputText.replaceAll("process.env.SHELF_TEST_COLLECTOR", JSON.stringify(testCollector ? "1" : "0"));
+    if (fixed.includes("process.env")) throw new Error(`${name} reads process.env, which a worker does not have.`);
+    const code = fixed.replace(/\brequire\("([^"]+)"\)/g, (_, specifier: string) => {
       const target = path.resolve(path.dirname(file), specifier);
       const found = [target, target + ".ts"].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
       if (!specifier.startsWith(".") || !found) throw new Error(`${name} imports ${specifier}, which a worker cannot load.`);
@@ -33,7 +36,6 @@ export function workerSource(root: string, testCollector: boolean): string {
   for (const file of fs.readdirSync(workers).sort()) if (file.endsWith(".worker.ts")) add(path.join(workers, file));
   const table = [...modules].map(([name, code]) => `${JSON.stringify(name)}(exports, require) {\n${code}}`).join(",\n");
   return `"use strict";
-const process = { env: { SHELF_TEST_COLLECTOR: ${JSON.stringify(testCollector ? "1" : "0")} } };
 const modules = {
 ${table}
 };

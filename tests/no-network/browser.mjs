@@ -213,7 +213,7 @@ try {
     await page.click('Sign & save to Shelf'); await page.text('Saved to your Shelf'); await page.click('View on Shelf'); await page.wait(`!!document.querySelector('.specimen-img')`);
   });
   await page.close();
-  assert(workers > 0, 'jobs ran in workers');
+  if (!workers) failures.push('No job ran in a worker');
 
   if (!listOnly && !saysLoaded) failures.push('The page never says it has loaded, so what happens before that cannot be checked');
   else if (!listOnly) {
