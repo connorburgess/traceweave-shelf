@@ -41,10 +41,10 @@ try{
  const wasm=lib('wasm');
  const React={useState:v=>[v,()=>{}],useMemo:f=>f(),useRef:v=>({current:v}),useEffect(){}};
  const modules={'react':{...React,default:React},'react/jsx-runtime':{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})},
-  '@/lib/input-limits':lib('input-limits'),'@/lib/wasm':wasm,'@/lib/testing-page':lib('testing-page'),'@/lib/use-core-job':{useCoreJob:()=>({})},
+  '@/lib/input-limits':lib('input-limits'),'@/lib/wasm':wasm,'@/lib/testing-page':lib('testing-page'),'@/lib/use-core-job':{useCoreJob:()=>({})},'@/lib/page-load':{},
   './Icons.cjs':{ArrowUpRightIcon:()=>null},'./MatchingNote.cjs':{MatchingNote:()=>null,DraftBadge:()=>null}};
  const context={exports:{},TextEncoder,TextDecoder,URL,require:p=>{assert(Object.hasOwn(modules,p),'unexpected import '+p);return modules[p];}};
- vm.runInNewContext(compile('components/CompareTab.tsx').replaceAll('import.meta.url','"file:///mock/CompareTab.tsx"'),context);
+ vm.runInNewContext(compile('components/CompareTab.tsx'),context);
  const {summarizeCompare,regionSegments,CHANNELS,PROFILE_NAMES,modeLabel}=context.exports;
 
  // 1a. Fixed report bodies: the retained fixture bodies, same body format as Compare.

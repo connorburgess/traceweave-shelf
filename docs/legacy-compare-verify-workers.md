@@ -9,9 +9,9 @@ The pasted-text Compare tab and the Verify registration tab run the engine in a 
 
 Keyboard focus is not lost when a control is disabled or removed. A status line under the buttons says that the job is running, finished, cancelled or gave no result, and takes focus from Start, Cancel, the Shelf list in Verify, or an earlier Compare result that a failed run removes. Answering the sample question returns to **Try a sample**; **Clear original file** goes to that file's picker; **Dismiss error** goes to the picker the error is about, or to **Verify record**. Focus moves only from the control that is going away.
 
-Workers: `src/workers/text-compare.worker.ts` and `src/workers/verify.worker.ts`. Both call `compareTexts` and `verifyBundle` in `src/lib/wasm.ts`, the same engine calls the main-thread path made. Size limits and filename checks run in the tab before a job starts, unchanged.
+Workers: `src/workers/text-compare.worker.ts` and `src/workers/verify.worker.ts`. Both call `compareTexts` and `verifyBundle` in `src/lib/wasm.ts`, the same engine calls the main-thread path made. How a worker starts and gets the engine: [page loading](page-loading.md). Size limits and filename checks run in the tab before a job starts, unchanged.
 
-Register still uses the main-thread path (`runOfflineVerify`). Its Stop and receipt design is a separate decision.
+Register still uses the main-thread path (`runOfflineVerify` in `src/lib/page-load.ts`). Its Stop and receipt design is a separate decision.
 
 ## Tests
 

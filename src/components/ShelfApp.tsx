@@ -34,6 +34,8 @@ import { VerifyTab } from "./VerifyTab";
 
 import { CoreJobLease } from "@/lib/core-job";
 import { createTestCollector } from "@/lib/test-collector";
+import { loadPage, usePageLoad } from "@/lib/page-load";
+import { moveFocus } from "@/lib/use-core-job";
 
 type TabId = "shelf" | "register" | "verify" | "compare" | "fingerprint" | "catalogue-compare" | "report-replay" | "testing";
 
@@ -69,6 +71,33 @@ function tabFromHash(hash: string): TabId | null {
 
 function hashForTab(tab: TabId): string {
   return "#" + (WORKSPACE_TABS.find((t) => t.id === tab)?.hash ?? "shelf");
+}
+
+/** Says whether Shelf has everything it needs. After "ready" the page makes no more requests of its own. */
+function PageLoadNote() {
+  const load = usePageLoad();
+  const retry = useRef<HTMLButtonElement>(null), note = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    // After the page itself, so the engine does not compete with what is on screen.
+    const start = () => void loadPage();
+    if (document.readyState === "complete") { start(); return; }
+    window.addEventListener("load", start, { once: true });
+    return () => window.removeEventListener("load", start);
+  }, []);
+  return (
+    <span ref={note} tabIndex={-1} data-page-load={load}>
+      {load === "loading" && "Loading the engine…"}
+      {load === "ready" && "Loaded · Works without a connection until you close or reload this page"}
+      {load === "failed" && (
+        <>
+          <span role="alert">Shelf did not finish loading, so some actions will not work.</span>{" "}
+          <button ref={retry} type="button" className="btn btn-sm" onClick={() => { moveFocus(retry.current, note.current); void loadPage(); }}>
+            Try again
+          </button>
+        </>
+      )}
+    </span>
+  );
 }
 
 export function ShelfApp() {
@@ -587,6 +616,7 @@ export function ShelfApp() {
           <span>
             Stored in this browser · This application creates no server copy · Backups are separate copies
           </span>
+          <PageLoadNote />
         </div>
       </div>
 

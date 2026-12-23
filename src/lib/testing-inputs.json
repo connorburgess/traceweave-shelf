@@ -1,0 +1,18 @@
+{
+  "inputs/D1/sample.go": "func add(a, b int) int {\n\treturn a + b\n}\n",
+  "inputs/D1/transformed.go": "// add sums.\nfunc add(a,b int)int{ // sum\n  return a+b /* plain */\n}",
+  "inputs/D2/sample.go": "func add(a, b int) int { return a + b }\n",
+  "inputs/D2/transformed.go": "func sum(x, y int) int { return x + y }\n",
+  "inputs/D3/sample.go": "func load(path string) error {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn err\n\t}\n\tcache = data\n\treturn nil\n}\nfunc save(w io.Writer) error {\n\t_, err := w.Write(buf)\n\tif err != nil {\n\t\treturn err\n\t}\n\tbuf = buf[:0]\n\treturn nil\n}\n",
+  "inputs/D3/transformed.go": "func save(w io.Writer) error {\n\t_, err := w.Write(buf)\n\tif err != nil {\n\t\treturn err\n\t}\n\tbuf = buf[:0]\n\treturn nil\n}\nfunc load(path string) error {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn err\n\t}\n\tcache = data\n\treturn nil\n}\n",
+  "inputs/D4/sample.go": "func sumPositive(values []int) int {\n\ttotal := 0\n\tfor _, v := range values {\n\t\tif v > 0 {\n\t\t\ttotal += v\n\t\t}\n\t}\n\treturn total\n}\n",
+  "inputs/D4/transformed.go": "func sumPositive ( values break ; [ ] int ) break ; int { total := break ; 0 ; for _ break ; , v := range break ; values { if v break ; > 0 { total break ; += v ; } break ; ; } ; return break ; total ; } ; break ;\n",
+  "inputs/D5/sample.go": "func sumPositive(values []int) int {\n\ttotal := 0\n\tfor _, v := range values {\n\t\tif v > 0 {\n\t\t\ttotal += v\n\t\t}\n\t}\n\treturn total\n}\n",
+  "inputs/D5/transformed.go": "type Pair struct {\n\tKey   string\n\tValue []byte\n}\n",
+  "inputs/D6/sample.go": "func sumPositive(values []int) int {\n\ttotal := 0\n\tfor _, v := range values {\n\t\tif v > 0 {\n\t\t\ttotal += v\n\t\t}\n\t}\n\treturn total\n}\n",
+  "inputs/D6/transformed.go": "type Pair struct {\n\tKey   string\n\tValue []byte\n}\nfunc sumPositive ( values [\n",
+  "inputs/C-identical/sample.go": "func sumPositive(values []int) int {\n\ttotal := 0\n\tfor _, v := range values {\n\t\tif v > 0 {\n\t\t\ttotal += v\n\t\t}\n\t}\n\treturn total\n}\n",
+  "inputs/C-identical/transformed.go": "func sumPositive(values []int) int {\n\ttotal := 0\n\tfor _, v := range values {\n\t\tif v > 0 {\n\t\t\ttotal += v\n\t\t}\n\t}\n\treturn total\n}\n",
+  "inputs/C-unrelated/sample.go": "func add(a, b int) int {\n\treturn a + b\n}\n",
+  "inputs/C-unrelated/transformed.go": "type Pair struct {\n\tKey   string\n\tValue []byte\n}\n"
+}

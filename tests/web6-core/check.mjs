@@ -49,7 +49,7 @@ try {
   if(scenario==='cap')cfg.maxInputBytes=1;if(scenario==='unsupported-profile')cfg.profile='not-a-profile';
   const fakeFile=(name,text)=>({name,size:Buffer.byteLength(text),slice(start,end){reads.push(name);return {arrayBuffer:async()=>Uint8Array.from(Buffer.from(text).subarray(start,end)).buffer};}});
   const engine={validate:(kind)=>({ok:!(scenario==='invalid-config'&&kind==='extraction-config')}),buildCatalogueFromSources:()=>Buffer.from('{"artifacts":[]}'),compare:()=>Buffer.from('{"status":"compared","pairs":[]}'),sha256Hex:()=>'',clearOutput(){}};
-  const context={exports:{},module:{exports:{}},require:p=>p==='/wasm/tw-wasm.js'?{loadTraceweave:async()=>engine}:load(path.resolve(tmp,'workers',p)),postMessage:m=>messages.push(m),TextEncoder,TextDecoder,Uint8Array,Buffer};
+  const context={exports:{},module:{exports:{}},require:p=>p==='../../public/wasm/tw-wasm.js'?{loadTraceweave:async()=>engine}:load(path.resolve(tmp,'workers',p)),postMessage:m=>messages.push(m),TextEncoder,TextDecoder,Uint8Array,Buffer};
   vm.runInNewContext(code,context);
   await context.onmessage({data:{mode:'sources',reference:fakeFile('reference','{"artifacts":[]}'),comparisonConfig:fakeFile('comparison','{}'),extractionConfig:fakeFile('extraction',JSON.stringify(cfg)),sources:[fakeFile(scenario==='extension'?'x.rs':'x.go','abc')]}});
   if(scenario==='valid'){assert.deepEqual(reads,['extraction','comparison','reference','x.go']);assert(messages.some(v=>v.result));}

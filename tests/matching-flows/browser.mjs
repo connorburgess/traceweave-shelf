@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import { engineOracle } from '../support/engine-oracle.mjs';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 
 const load = createRequire(import.meta.url);
 const root = process.cwd();
@@ -56,17 +57,12 @@ for (let i = 0, x = 1; i < 8000; i++) {
 assert(Buffer.byteLength(dense) < 1_048_576);
 const denseSource = write('dense.go', dense);
 
-let assets = 'serve';
-const held = [];
-const wasmFile = path.join(outDir, 'wasm/tw_wasm.wasm');
-const settleHeld = (ok) => { for (const res of held.splice(0)) if (!res.destroyed) { if (ok) res.end(fs.readFileSync(wasmFile)); else res.writeHead(503).end(); } };
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const route = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   const file = path.resolve(outDir, '.' + (route === '/' ? '/index.html' : route));
   if (!file.startsWith(outDir + path.sep) || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
   res.setHeader('Content-Type', types[path.extname(file)] ?? 'application/octet-stream');
-  if (assets === 'hold' && route === '/wasm/tw_wasm.wasm') { held.push(res); return; }
   res.end(fs.readFileSync(file));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -116,6 +112,8 @@ try {
   const width = async (w, h = 900) => call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });
   await call('Page.enable'); await call('Runtime.enable'); await call('Page.bringToFront');
   await width(1280);
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_JOBS });
+  const jobs = jobHold(evaluate);
   await call('Page.navigate', { url: origin });
   await wait(`document.readyState==='complete'&&document.querySelectorAll('[role="tab"]').length>0`);
   await delay(800);
@@ -136,7 +134,7 @@ try {
   const mode = async (value) => { await evaluate(`(()=>{const s=document.querySelector('#catalogue-path');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}));})()`); await delay(60); };
   const check = async (name, fn) => {
     try { await fn(); passed.push(name); } catch (error) { failures.push(`${name}: ${error.message.split('\n').filter(Boolean).slice(0, 6).join(' ')}`); }
-    assets = 'serve'; settleHeld(false); await delay(50);
+    await jobs.release(false); await delay(50);
     await evaluate(`(()=>{const c=Array.from(${PANEL}.querySelectorAll('button')).find(b=>/^Cancel /.test(b.textContent));c?.click();document.activeElement.blur();})()`);
   };
   const scan = async (name) => {
@@ -168,12 +166,11 @@ try {
     });
     await flow.prepare();
     const startHeld = async () => {
-      assets = 'hold';
+      await jobs.hold();
       await evaluate(`${button(flow.start)}.focus()`); await press('Enter');
-      for (let i = 0; i < 100 && !held.length; i++) await delay(50);
-      assert(held.length, 'the job is waiting for the engine');
+      assert(await jobs.held(), 'the job is running');
     };
-    const finish = async (ok = true) => { assets = 'serve'; settleHeld(ok); await wait(ok ? `${PANEL}.querySelector('[role="status"]').textContent.startsWith(${JSON.stringify(flow.done)})` : `!!${PANEL}.querySelector('[role="alert"]')`); await delay(60); };
+    const finish = async (ok = true) => { await jobs.release(ok); await wait(ok ? `${PANEL}.querySelector('[role="status"]').textContent.startsWith(${JSON.stringify(flow.done)})` : `!!${PANEL}.querySelector('[role="alert"]')`); await delay(60); };
     await check(flow.name + ': focus after Start, then completion', async () => {
       await startHeld();
       await evaluate(`${button(flow.cancel)}.scrollIntoView({block:'center'})`); await shot(flow.panel + '-running');
@@ -283,9 +280,9 @@ try {
     await mode('catalogues'); await mode('sources');
     await select('#catalogue-reference', [reference]); await select('#catalogue-extractionConfig', [extraction]); await pickSources([source]);
     await wait(`${PANEL}.innerText.includes('picked from the reference catalogue.')`);
-    assets = 'hold'; await evaluate(`${button(compare.start)}.click()`); for (let i = 0; i < 100 && !held.length; i++) await delay(50);
+    await jobs.hold(); await evaluate(`${button(compare.start)}.click()`); assert(await jobs.held(), 'the job is running');
     assert.equal(await evaluate(`document.querySelector('#catalogue-sources-choose').disabled`), true);
-    assets = 'serve'; settleHeld(true); await wait(`${PANEL}.querySelector('[role="status"]').textContent.startsWith('Report ready.')`);
+    await jobs.release(true); await wait(`${PANEL}.querySelector('[role="status"]').textContent.startsWith('Report ready.')`);
   });
 
   // Refusals name the catalogue.

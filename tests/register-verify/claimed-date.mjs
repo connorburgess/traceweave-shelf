@@ -128,7 +128,7 @@ try {
         : p === '@/lib/claimed-date' ? claimedDate
         : p === '@/lib/crypto' ? {sha256Hex: async () => '0'.repeat(64), createSignedRegistrationBundle: async (params) => { signed.push(params); return {bundle: {}, artifactSha256: '0'.repeat(64)}; }}
         : p === '@/lib/storage' ? {inferMediaCategory: () => 'writing', mediaCategoryToContentKind: () => 'text-document', loadLastBackupAt: () => '2026-12-01T00:00:00Z'}
-        : p === '@/lib/wasm' ? {runOfflineVerify: async () => ({twRef: 'tw1-test', renderedText: 'record'})}
+        : p === '@/lib/page-load' || p === '@/lib/wasm' ? {runOfflineVerify: async () => ({twRef: 'tw1-test', renderedText: 'record'})}
         : {},
     };
     vm.runInNewContext(transpile(source), context);

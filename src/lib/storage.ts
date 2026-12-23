@@ -12,7 +12,7 @@ import type {
   ShelfCard,
   VerifierPolicy,
 } from "./types";
-import { runOfflineVerify } from "./wasm";
+import { runOfflineVerify } from "./page-load";
 import type { RestoredBackupMarker } from "./card-display";
 
 const STORAGE_KEYS = {

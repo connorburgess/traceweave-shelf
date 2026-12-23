@@ -38,7 +38,7 @@ try{
  // New path: the real worker module, a fresh engine per job as in the browser.
  async function viaWorker(file,data){
   const messages=[],context={exports:{},Error,TextDecoder,TextEncoder,Uint8Array,postMessage:m=>messages.push(m),
-   require:p=>p==='/wasm/tw-wasm.js'?{loadTraceweave:async()=>loadTraceweave(engineModule)}:load(path.resolve(tmp,'workers',p))};
+   require:p=>p==='../../public/wasm/tw-wasm.js'?{loadTraceweave:async()=>loadTraceweave(engineModule)}:load(path.resolve(tmp,'workers',p))};
   vm.runInNewContext(compile('workers/'+file),context);
   await context.onmessage({data:{...data,coreOperationId:1,coreObserve:false}});
   assert.equal(messages.length,1);
@@ -99,12 +99,12 @@ try{
   };
   const clock={setTimeout:()=>1,clearTimeout(){},setInterval:()=>2,clearInterval(){}};
   const hook={exports:{},require:()=>React,...clock};vm.runInNewContext(hookSource,hook);
-  class FakeWorker{onmessage=null;onerror=null;terminated=0;sent=[];constructor(url){this.url=String(url);state.workers.push(this);}postMessage(v){this.sent.push(v);}terminate(){this.terminated++;}}
-  const modules={'react':{...React,default:React},'react/jsx-runtime':{jsx:(tag,p)=>({tag,props:p}),jsxs:(tag,p)=>({tag,props:p})},'@/lib/use-core-job':hook.exports,
+  class FakeWorker{onmessage=null;onerror=null;terminated=0;sent=[];constructor(name){this.name=name;state.workers.push(this);}postMessage(v){this.sent.push(v);}terminate(){this.terminated++;}}
+  const modules={'react':{...React,default:React},'react/jsx-runtime':{jsx:(tag,p)=>({tag,props:p}),jsxs:(tag,p)=>({tag,props:p})},'@/lib/use-core-job':hook.exports,'@/lib/page-load':{engineWorker:name=>new FakeWorker(name)},
    '@/lib/wasm':wasm,'@/lib/input-limits':lib('input-limits'),'@/lib/verification-summary':lib('verification-summary'),'@/lib/verify-display':lib('verify-display'),'./Icons.cjs':{ArrowUpRightIcon:()=>null},'./LimitsBlock.cjs':{LimitsBlock:()=>null},
    '@/lib/testing-page':lib('testing-page'),'./MatchingNote.cjs':{MatchingNote:()=>null,DraftBadge:()=>null}};
-  const context={exports:{},require:p=>{assert(Object.hasOwn(modules,p),'unexpected import '+p);return modules[p];},Worker:FakeWorker,URL,TextEncoder,TextDecoder,Promise,...clock,...globals};
-  vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock/src/components/'+name+'.tsx')),context);
+  const context={exports:{},require:p=>{assert(Object.hasOwn(modules,p),'unexpected import '+p);return modules[p];},URL,TextEncoder,TextDecoder,Promise,...clock,...globals};
+  vm.runInNewContext(compile('components/'+name+'.tsx'),context);
   const all=n=>Array.isArray(n)?n.flatMap(all):n&&typeof n==='object'?[n,...all(n.props?.children)]:[];
   const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props?.children):n??'';
   const api={state,text,
@@ -129,7 +129,7 @@ try{
   assert.equal(tab.button('Cancel comparison').props.disabled,true);
   const staleStart=tab.primary().props.onClick;
   staleStart();tab.render();
-  assert(lease.busy);assert.equal(state.workers.length,1);assert.match(state.workers[0].url,/text-compare\.worker\.ts$/);
+  assert(lease.busy);assert.equal(state.workers.length,1);assert.equal(state.workers[0].name,'text-compare');
   const plain=wasm.COMPARE_PROFILES['text-plain'];
   assert.deepEqual({...state.workers[0].sent[0],coreOperationId:0,coreObserve:false},{profileId:'text-plain',referenceName:plain.sampleRefName,referenceText:plain.sampleRef,candidateName:plain.sampleCandName,candidateText:plain.sampleCand,coreOperationId:0,coreObserve:false});
   assert.equal(tab.primary().props.disabled,true);assert.equal(tab.button('Cancel comparison').props.disabled,false);counts.compareTab++;
@@ -274,7 +274,7 @@ try{
   assert.equal(tab.button('Cancel verification').props.disabled,true);
   const staleStart=tab.primary().props.onClick;
   staleStart();tab.render();
-  assert(lease.busy);assert.equal(state.workers.length,1);assert.match(state.workers[0].url,/verify\.worker\.ts$/);
+  assert(lease.busy);assert.equal(state.workers.length,1);assert.equal(state.workers[0].name,'verify');
   const sent=state.workers[0].sent[0];
   assert.deepEqual([sent.bundleJson,sent.policyJson,sent.artifactBytes,sent.allowSimulated],['{"b":1}',JSON.stringify(testPolicy),null,false]);
   assert.equal(tab.primary().props.disabled,true);assert.equal(tab.button('Cancel verification').props.disabled,false);counts.verifyTab++;

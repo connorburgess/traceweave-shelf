@@ -9,6 +9,7 @@ import type { CompareProfileId } from "@/lib/types";
 
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
+import { engineWorker } from "@/lib/page-load";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
 
 /** Display only. Neither the File objects nor the catalogue IDs are changed. */
@@ -82,7 +83,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       admitSources(files,profile);
       runName.current=fingerprintDownloadBase(files.map(f=>f.name),profile);
       setStatus("Starting fingerprint worker…");
-      run<FingerprintOutput>(()=>new Worker(new URL("../workers/fingerprint.worker.ts",import.meta.url),{type:"module"}),{profile,files:[...files]},value=>{
+      run<FingerprintOutput>(()=>engineWorker("fingerprint"),{profile,files:[...files]},value=>{
         setResult(value);setStatus("Catalogue ready. Review every entry outcome before downloading.");
       },message=>{setError(message);setStatus("Fingerprinting failed. No download is available.");});
     }catch(err){setError(err instanceof Error?err.message:"Fingerprinting refused.");setStatus("Fingerprinting refused.");}

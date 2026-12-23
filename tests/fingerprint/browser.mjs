@@ -6,6 +6,7 @@ import cp from 'node:child_process';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {engineOracle} from '../support/engine-oracle.mjs';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 const root=process.cwd(), evidence=process.env.FINGERPRINT_EVIDENCE_DIR;
 function retain(name, data) { if (evidence) { fs.mkdirSync(evidence, {recursive:true}); fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n'); } }
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shelf-fingerprint-browser-'));
@@ -14,16 +15,12 @@ const source=path.join(tmp,'case.go');fs.writeFileSync(source,'package main\nfun
 const validGo=fs.readFileSync(source,'utf8');
 const oracle=await engineOracle(root,tmp);
 const requests=[];
-let failWasm=false;
-let holdWasm=false; const held=[];
 let diagnostic=()=>({requests});
 const server=http.createServer((req,res)=>{
  const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
  const file=path.resolve(root,'out','.'+(pathname==='/'?'/index.html':pathname));
  if(!file.startsWith(path.join(root,'out')+path.sep)){res.writeHead(403).end();return;}
  requests.push(pathname);
- if (holdWasm && pathname==='/wasm/tw_wasm.wasm') {held.push(res);return;}
- if (failWasm && pathname==='/wasm/tw_wasm.wasm') {res.writeHead(503).end();return;}
  if(!fs.existsSync(file)){res.writeHead(404).end();return;}
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.wasm')?'application/wasm':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(file));
 });
@@ -61,6 +58,7 @@ try {
  await call('Page.enable');await call('Runtime.enable');await call('Page.bringToFront');
  await call('Network.enable');
  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:download,eventsEnabled:true});
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:HOLD_JOBS});const jobs=jobHold(evaluate);
  await call('Page.navigate',{url:origin});
  await wait(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Fingerprint')`);
  await wait(`document.readyState === 'complete'`); await delay(1000);
@@ -190,23 +188,22 @@ try {
  await wait(`document.body.innerText.includes('maximum source size')`);
  assert(await evaluate(`document.body.innerText.includes('Still selected: drop.go, chosen earlier.')`));
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),true);
- // Cancel during a deliberately delayed local asset response, not a core phase/timing budget probe.
- holdWasm=true;
+ // Cancel during a running job whose worker has not been given its input yet, not a core phase/timing budget probe.
+ await jobs.hold();
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(validGo)}],'retry.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
  await wait(`document.body.innerText.includes('retry.go —')`);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
- for(let i=0;i<100&&!held.length;i++)await delay(50);
- assert(held.length,'asset request reached controlled delay');
+ assert(await jobs.held(),'the job is running');
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Cancel fingerprinting').click()`);
  await wait(`document.body.innerText.includes('Cancelled. No catalogue')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),false);
- holdWasm=false; for(const res of held) {if(!res.destroyed) res.end(fs.readFileSync(path.join(root,'out/wasm/tw_wasm.wasm')));}
- // A real asset refusal must not publish a catalogue; a subsequent job can recover.
- failWasm=true;
+ await jobs.release();
+ // A worker that cannot run must not publish a catalogue; a subsequent job can recover.
+ await jobs.breakJobs();
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
  await wait(`!!document.querySelector('[role="alert"]')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),false);
- failWasm=false;
+ await jobs.release();
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Fingerprint files').click()`);
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
  const report={chrome:(await send('Browser.getVersion')),scope:'Disposable local headless Chrome; synthetic files only; no shared browser. CDP file injection substitutes for native chooser, not an OS chooser accessibility test.',keyboard:['Enter activates Fingerprint navigation','Tab moves profile -> Choose source files -> Start','Enter requests the matching multi-file chooser','Enter starts actual worker job','Enter downloads exact catalogue','Tab then Enter downloads config'],cliByteEqualDownload:oracle.native,oracleByteEqualDownload:true,sha256:createHash('sha256').update(bytes).digest('hex'),dropJobComplete:true,overLimitRefusal:true,invalidIdEarlyRefusals:idRefusals.length,exact64ReadyAndBuilt:true,assetLoadJobCancelled:true,assetFailureRefused:true,retryRecovered:true,requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};

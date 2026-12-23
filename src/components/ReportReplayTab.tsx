@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import { admitReplay, REPORT_LIMIT } from "@/lib/report-replay";
 import type { ReplayFiles, ReplayInputCheck, ReplayInputRole, ReplayResult } from "@/lib/report-replay";
-import { CATALOGUE_LIMIT, CONFIG_LIMIT, checkDocument } from "@/lib/catalogue-compare";
+import { CATALOGUE_LIMIT, CONFIG_LIMIT, SHIPPED_COMPARISON_CONFIGS, checkDocument, configHref } from "@/lib/catalogue-compare";
 import { displayFilename } from "@/lib/fingerprint";
 type FileKey = Exclude<keyof ReplayFiles, "kind">;
 /** About a file Shelf did not take. `count` makes a repeated refusal a new alert, so it is announced again. */
@@ -10,6 +10,7 @@ type Refusal = {message:string;name:string;count:number};
 const initial:ReplayFiles={kind:"auto",loaded:null,config:null,reference:null,candidate:null,suppression:null};
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
+import { engineWorker } from "@/lib/page-load";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
 export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   const [selection,setSelection]=useState<ReplayFiles>(initial);
@@ -24,7 +25,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
     if(busy)return;setResult(null);setError("");
     try{
       admitReplay(selection);setStatus("Starting report replay…");
-      run<ReplayResult>(()=>new Worker(new URL("../workers/report-replay.worker.ts",import.meta.url),{type:"module"}),{...selection},value=>{
+      run<ReplayResult>(()=>engineWorker("report-replay"),{...selection},value=>{
         setResult(value);setStatus(value.reproduced?"Reproduced.":"Not reproduced.");
       },message=>{setError(message);setStatus("Replay refused or failed; no output available.");});
     }catch(err){setStatus("Replay refused.");setError(err instanceof Error?err.message:"Replay refused.");}
@@ -88,7 +89,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
       <ul style={{ fontSize: "0.88rem" }}>
         <li><strong>The saved report</strong>: for example the report body downloaded from Catalogue comparison.</li>
         <li><strong>The comparison configuration</strong> used for that report. For Go-profile code, Shelf ships one:{" "}
-          <a href="/testing-fixtures/config/comparison-config.json" download="comparison-config.json">download the comparison configuration (Go)</a>.
+          <a href={configHref(SHIPPED_COMPARISON_CONFIGS["go-tokens"])} download="comparison-config.json">download the comparison configuration (Go)</a>.
           Fingerprint&rsquo;s &ldquo;exact configuration&rdquo; file is the extraction configuration, not this one.</li>
         <li><strong>The reference and candidate catalogues</strong> that were compared, from Fingerprint.</li>
         <li><strong>A suppression catalogue</strong>, only if the original comparison used one.</li>

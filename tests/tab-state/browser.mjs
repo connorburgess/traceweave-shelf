@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import { engineOracle } from '../support/engine-oracle.mjs';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 
 const load = createRequire(import.meta.url);
 const root = process.cwd();
@@ -44,17 +45,11 @@ oracle.buildCatalogue(extraction, [['case.go', source]], reference);
 oracle.buildCatalogue(extraction, [['case.go', source]], candidate);
 oracle.compareBody(comparison, reference, candidate, expected);
 
-let holdWasm = false;
-const held = [];
 const server = http.createServer((req, res) => {
   const route = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   const file = path.resolve(outDir, '.' + (route === '/' ? '/index.html' : route));
   if (!file.startsWith(outDir + path.sep) || !fs.existsSync(file)) {
     res.writeHead(404).end();
-    return;
-  }
-  if (holdWasm && route === '/wasm/tw_wasm.wasm') {
-    held.push(res);
     return;
   }
   const types = { '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
@@ -172,6 +167,8 @@ try {
   await call('Accessibility.enable');
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
   await call('Emulation.setDeviceMetricsOverride', { width: 1366, height: 900, deviceScaleFactor: 1, mobile: false });
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_JOBS });
+  const jobs = jobHold(evaluate);
   await call('Page.navigate', { url: origin + '/' });
   await wait(`document.readyState === 'complete' && document.querySelectorAll('[role="tab"]').length === 8`);
   await delay(300);
@@ -293,21 +290,19 @@ try {
   counts.catalogue++;
 
   // A job still running when the user leaves is stopped: the hidden tab does no more work, holds
-  // no lease, and says what happened when the user comes back. Fresh page so the engine loads again.
-  holdWasm = true;
+  // no lease, and says what happened when the user comes back.
   await call('Page.navigate', { url: origin + '/#catalogue-comparison' });
   await wait(`document.readyState === 'complete' && !!document.querySelector('#catalogue-reference')`);
   await delay(300);
   await chooseFiles('#catalogue-comparisonConfig', [comparison]);
   await chooseFiles('#catalogue-reference', [reference]);
   await chooseFiles('#catalogue-candidate', [candidate]);
+  await jobs.hold();
   await evaluate(`${button('Compare catalogue inputs')}.click()`);
-  for (let i = 0; i < 100 && !held.length; i++) await delay(50);
-  assert(held.length, 'engine asset request held');
+  assert(await jobs.held(), 'job held');
   assert(await evaluate(`!!${button('Cancel catalogue comparison')}`), 'job running');
   await openTab('fingerprint');
-  holdWasm = false;
-  for (const res of held.splice(0)) if (!res.destroyed) res.end(fs.readFileSync(path.join(outDir, 'wasm/tw_wasm.wasm')));
+  await jobs.release();
   // The lease is free: Fingerprint can start straight away.
   await chooseFiles('#fingerprint-files', [source]);
   await wait(`${panel}.innerText.includes('1 file selected')`);

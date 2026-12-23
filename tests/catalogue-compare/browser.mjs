@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
 import {engineOracle} from '../support/engine-oracle.mjs';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 const load=createRequire(import.meta.url);
 const root=process.cwd(), evidence=process.env.CATALOGUE_COMPARE_EVIDENCE_DIR;
 function retain(name, data) { if (evidence) { fs.mkdirSync(evidence, {recursive:true}); fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n'); } }
@@ -29,16 +30,12 @@ oracle.buildCatalogue(textExtraction,[['note-a.txt',textSource]],textCatalogue);
 const textOracle=path.join(tmp,'text-mode-mismatch.body.json');oracle.compareBody(comparison,textCatalogue,textCatalogue,textOracle);
 assert.equal(JSON.parse(fs.readFileSync(textOracle)).rejection.code,'mode-mismatch');
 const requests=[];
-let failWasm=false;
-let holdWasm=false; const held=[];
 let diagnostic=()=>({requests});
 const server=http.createServer((req,res)=>{
  const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
  const file=path.resolve(root,'out','.'+(pathname==='/'?'/index.html':pathname));
  if(!file.startsWith(path.join(root,'out')+path.sep)){res.writeHead(403).end();return;}
  requests.push(pathname);
- if (holdWasm && pathname==='/wasm/tw_wasm.wasm') {held.push(res);return;}
- if (failWasm && pathname==='/wasm/tw_wasm.wasm') {res.writeHead(503).end();return;}
  if(!fs.existsSync(file)){res.writeHead(404).end();return;}
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.wasm')?'application/wasm':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(file));
 });
@@ -76,6 +73,7 @@ try {
  await call('Page.enable');await call('Runtime.enable');await call('Page.bringToFront');
  await call('Network.enable');
  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:download,eventsEnabled:true});
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:HOLD_JOBS});const jobs=jobHold(evaluate);
  await call('Page.navigate',{url:origin});
  await wait(`document.readyState==='complete'`);await delay(1000);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Catalogue comparison').focus()`);await key('Enter');
@@ -236,16 +234,16 @@ try {
  assert.equal(await evaluate(`document.querySelector('pre').querySelectorAll('img,script').length`),0);
  // Valid bounded output still records engine rejection; no HTML execution or fabricated match.
  await select('#catalogue-reference',[reference]);
- holdWasm=true;
+ await jobs.hold();
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);
- for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
+ assert(await jobs.held(),'the job is running');
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Cancel catalogue comparison').focus()`);await key('Enter');
  await wait(`document.body.innerText.includes('Cancelled. No report is available')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download report')`),false);
- holdWasm=false;for(const res of held)if(!res.destroyed)res.end(fs.readFileSync(path.join(root,'out/wasm/tw_wasm.wasm')));
- failWasm=true;
+ await jobs.release();
+ await jobs.breakJobs();
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);await wait(`!!document.querySelector('[role="alert"]')`);
- failWasm=false;
+ await jobs.release();
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Compare catalogue inputs').click()`);await wait(`document.body.innerText.includes('Report ready.')`);
  const large=path.join(tmp,'large.json');fs.writeFileSync(large,Buffer.alloc(4194305));await select('#catalogue-reference',[large]);
  await wait(`document.body.innerText.includes('refused before reading')`);

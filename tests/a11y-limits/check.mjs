@@ -32,7 +32,7 @@ try {
   const storageCode = transpile('lib/storage.ts')
     .replaceAll('require("./input-limits")', 'require("./input-limits.cjs")')
     .replaceAll('require("./crypto")', '({})')
-    .replaceAll('require("./wasm")', '({})');
+    .replaceAll('require("./page-load")', '({})');
   fs.writeFileSync(path.join(tmp, 'storage.cjs'), storageCode);
 
   const limits = load(path.join(tmp, 'input-limits.cjs'));
@@ -163,7 +163,7 @@ try {
               ? { sha256Hex: async () => '0'.repeat(64), createSignedRegistrationBundle: async () => ({ bundle: {}, artifactSha256: '0'.repeat(64) }) }
               : p === '@/lib/storage'
                 ? { inferMediaCategory: () => 'writing', mediaCategoryToContentKind: () => 'text-document' }
-                : p === '@/lib/wasm'
+                : p === '@/lib/page-load'
                   ? { runOfflineVerify: async () => ({ twRef: 'tw1-test', renderedText: 'ok' }) }
                   : {},
   };

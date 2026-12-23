@@ -1,6 +1,6 @@
 import { admitComparison, readComparisonFile, compareCatalogues, candidateFromSources, admitConfiguredSources, CONFIG_LIMIT, CATALOGUE_LIMIT } from "../lib/catalogue-compare";
 import type { CompareFiles } from "../lib/catalogue-compare";
-import type { TraceweaveLoader } from "../lib/wasm";
+import { loadTraceweave } from "../../public/wasm/tw-wasm.js";
 import { workerObservation, loaderObserver, observeCall } from "../lib/core-observation";
 import type { CoreWorkerOptions } from "../lib/core-observation";
 const context = globalThis as unknown as { onmessage: ((event: MessageEvent<CompareFiles & CoreWorkerOptions>) => void) | null; postMessage: (message: unknown, transfer?: Transferable[]) => void };
@@ -12,9 +12,7 @@ context.onmessage = async ({data}) => {
     const extraction=data.mode==="sources" ? await readComparisonFile(data.extractionConfig!,CONFIG_LIMIT,observation) : null;
     context.postMessage({phase:"Loading comparison engine assets…"});
     observation.emit("assets","start");
-    const loaderUrl="/wasm/tw-wasm.js";
-    const loader=await import(/* webpackIgnore: true */ loaderUrl) as TraceweaveLoader;
-    const tw=await loader.loadTraceweave("/wasm/tw_wasm.wasm",{observer:loaderObserver(observation)});
+    const tw=await loadTraceweave(data.engine,{observer:loaderObserver(observation)});
     observation.emit("assets","end");
     const cap=extraction ? observeCall(observation,"config",()=>admitConfiguredSources(tw,extraction,data.sources)) : 0;
     context.postMessage({phase:"Reading bounded inputs…"});

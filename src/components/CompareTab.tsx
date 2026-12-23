@@ -11,6 +11,7 @@ import { COMPARE_PROFILES } from "@/lib/wasm";
 import type { OfflineCompareInput, OfflineCompareOutput } from "@/lib/wasm";
 import type { CoreJobLease } from "@/lib/core-job";
 import { moveFocus, useCoreJob } from "@/lib/use-core-job";
+import { engineWorker } from "@/lib/page-load";
 import { ArrowUpRightIcon } from "./Icons";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
 
@@ -434,7 +435,7 @@ export function CompareTab({ lease }: { lease: CoreJobLease }) {
     };
     const ranOn = { ref: refText, cand: candText };
     run<OfflineCompareOutput>(
-      () => new Worker(new URL("../workers/text-compare.worker.ts", import.meta.url), { type: "module" }),
+      () => engineWorker("text-compare"),
       { ...input },
       (out) => {
         setReport(out);

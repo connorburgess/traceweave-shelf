@@ -20,6 +20,9 @@ try{
  const tw=await loadTraceweave(fs.readFileSync('public/wasm/tw_wasm.wasm'));
  const recipes=JSON.parse(fs.readFileSync(path.join(p,'recipes.json'))),expected=JSON.parse(fs.readFileSync(path.join(p,'expected.json'))),rows=[];
  const configs={extraction:read('config/config-go.json'),comparison:read('config/comparison-config.json')};
+ // The page carries these files itself, so opening an example is not a request.
+ const carried=JSON.parse(fs.readFileSync('src/lib/testing-inputs.json','utf8')),used=[...new Set(recipes.cases.flatMap(c=>[c.sample,c.transformed]))];
+ assert.deepEqual(Object.keys(carried).sort(),used.sort());for(const name of used)assert.deepEqual(new TextEncoder().encode(carried[name]),read(name),name);
  assert.equal(sha(configs.extraction),expected.extractionConfigSha256);assert.equal(sha(configs.comparison),expected.comparisonConfigSha256);
  for(const c of recipes.cases){
   const r={...configs,sample:read(c.sample),transformed:read(c.transformed)},e=expected.cases.find(x=>x.id===c.id),result=api.computeTesting(tw,r);

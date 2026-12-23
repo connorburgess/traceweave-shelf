@@ -1,17 +1,17 @@
 import { compareTexts } from "../lib/wasm";
-import type { OfflineCompareInput, TraceweaveLoader } from "../lib/wasm";
+import type { OfflineCompareInput } from "../lib/wasm";
+import type { CoreWorkerOptions } from "../lib/core-observation";
+import { loadTraceweave } from "../../public/wasm/tw-wasm.js";
 
 // Legacy pasted-text Compare. Same engine calls as the former main-thread path;
 // size limits and name checks stay in the tab and run before the job starts.
 const context = globalThis as unknown as {
-  onmessage: ((event: MessageEvent<OfflineCompareInput>) => void) | null;
+  onmessage: ((event: MessageEvent<OfflineCompareInput & CoreWorkerOptions>) => void) | null;
   postMessage: (message: unknown) => void;
 };
 context.onmessage = async ({ data }) => {
   try {
-    const loaderUrl = "/wasm/tw-wasm.js";
-    const loader = await import(/* webpackIgnore: true */ loaderUrl) as TraceweaveLoader;
-    const tw = await loader.loadTraceweave("/wasm/tw_wasm.wasm");
+    const tw = await loadTraceweave(data.engine);
     const result = compareTexts(tw, {
       profileId: data.profileId,
       referenceName: data.referenceName,

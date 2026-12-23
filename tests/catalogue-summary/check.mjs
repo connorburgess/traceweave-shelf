@@ -32,12 +32,14 @@ try {
   const cat=catalogue(id,[[name,text]]),wasmProfile=wasm.COMPARE_PROFILES[id].wasmProfile,found=cc.catalogueProfileFromTail(tail(cat));
   assert.equal(found.state,'known');assert.equal(found.id,JSON.parse(dec(cat)).profile.id);assert.equal(found.id,wasmProfile);
   assert.equal(found.label,wasm.COMPARE_PROFILES[id].label);
-  assert.equal(found.shippedConfig,id==='go-tokens'?'/testing-fixtures/config/comparison-config.json':null,id);
+  assert.equal(found.shippedConfig,id==='go-tokens'?dec(shipped):null,id);
   counts.profiles++;
  }
  assert.deepEqual(Object.keys(cc.SHIPPED_COMPARISON_CONFIGS),['go-tokens']);
  // The shipped Go file is the comparison configuration Shelf already used for Go; K1 adds no new configuration.
  assert.deepEqual(shipped,enc(wasm.getComparisonConfigJson('go-tokens')));
+ // The download link carries exactly those bytes.
+ assert.deepEqual(new Uint8Array(await (await fetch(cc.configHref(cc.SHIPPED_COMPARISON_CONFIGS['go-tokens']))).arrayBuffer()),shipped);
  for(const junk of ['','{"artifacts":[]','{"profile":{"id":"go-tokens"}}','x'.repeat(600)])assert.equal(cc.catalogueProfileFromTail(junk).state,'unknown');
  const goRef=catalogue('go-tokens',[['ledger.go',samples['go-tokens'][1]],['vault.go','package vault\nfunc Seal(k,v []byte)[]byte{out:=append(k,v...);return out}\n']]);
  assert.equal(cc.catalogueProfileFromTail(tail(goRef)).state,'known');

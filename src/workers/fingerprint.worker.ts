@@ -1,7 +1,7 @@
 import { workerObservation, loaderObserver } from "../lib/core-observation";
 import type { CoreWorkerOptions } from "../lib/core-observation";
 import { admitSources, buildFingerprint, readSource } from "../lib/fingerprint";
-import type { TraceweaveLoader } from "../lib/wasm";
+import { loadTraceweave } from "../../public/wasm/tw-wasm.js";
 import type { CompareProfileId } from "../lib/types";
 
 const context = globalThis as unknown as {
@@ -14,9 +14,7 @@ context.onmessage = async ({ data }) => {
     admitSources(data.files, data.profile);
     context.postMessage({ phase: "Loading engine assets…" });
     observation.emit("assets","start");
-    const loaderUrl = "/wasm/tw-wasm.js";
-    const loader = await import(/* webpackIgnore: true */ loaderUrl) as TraceweaveLoader;
-    const tw = await loader.loadTraceweave("/wasm/tw_wasm.wasm",{observer:loaderObserver(observation)});
+    const tw = await loadTraceweave(data.engine,{observer:loaderObserver(observation)});
     observation.emit("assets","end");
     context.postMessage({ phase: "Reading selected files…" });
     const sources = [];

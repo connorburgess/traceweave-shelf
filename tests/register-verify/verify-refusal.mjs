@@ -20,7 +20,7 @@ try{
  const clock={setTimeout:()=>1,clearTimeout(){},setInterval:()=>2,clearInterval(){}};
  const hook={exports:{},require:()=>react,...clock};vm.runInNewContext(compile('lib/use-core-job.ts'),hook);
  class FakeWorker{onmessage=null;onerror=null;constructor(){workers.push(this);}postMessage(){}terminate(){}}
- const context={exports:{},TextEncoder,Uint8Array,Promise,...clock,Worker:FakeWorker,URL,require:p=>p==='react'?react:p==='react/jsx-runtime'?{...jsx,Fragment}:p==='@/lib/use-core-job'?hook.exports:p==='./Icons'?{ArrowUpRightIcon:()=>null}:p==='./LimitsBlock'?{LimitsBlock:()=>null}:p.startsWith('@/lib/')?load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')):{}};
+ const context={exports:{},TextEncoder,Uint8Array,Promise,...clock,URL,require:p=>p==='react'?react:p==='react/jsx-runtime'?{...jsx,Fragment}:p==='@/lib/use-core-job'?hook.exports:p==='@/lib/page-load'?{engineWorker:()=>new FakeWorker()}:p==='./Icons'?{ArrowUpRightIcon:()=>null}:p==='./LimitsBlock'?{LimitsBlock:()=>null}:p.startsWith('@/lib/')?load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')):{}};
  vm.runInNewContext(compile('components/VerifyTab.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock-component.tsx')),context);
  const lease=new CoreJobLease(),policy={trustedKeys:[]};let tree;
  const render=()=>{cursor=0;tree=context.exports.VerifyTab({cards:[],policy,preloadedCard:null,lease});const pending=effects;effects=[];pending.forEach(fn=>fn());};

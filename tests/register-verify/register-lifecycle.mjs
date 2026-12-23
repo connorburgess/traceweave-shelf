@@ -115,7 +115,7 @@ try {
                           mediaCategoryToContentKind: (cat) => (cat === 'image' ? 'still-image' : 'text-document'),
                           loadLastBackupAt: () => '2026-12-01T00:00:00Z',
                         }
-                      : p === '@/lib/wasm'
+                      : p === '@/lib/page-load'
                         ? {
                             runOfflineVerify: async () => ({
                               twRef: `tw1-TESTREF0000000000000000${cards.length + 1}`,

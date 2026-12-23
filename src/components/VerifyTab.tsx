@@ -24,6 +24,7 @@ import {
 import type { OfflineVerifyInput, OfflineVerifyOutput } from "@/lib/wasm";
 import type { CoreJobLease } from "@/lib/core-job";
 import { moveFocus, STOPPED_ON_LEAVE, useCoreJob } from "@/lib/use-core-job";
+import { engineWorker } from "@/lib/page-load";
 import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";
 
@@ -211,7 +212,7 @@ export function VerifyTab({
     };
     let started = false;
     run<OfflineVerifyOutput>(
-      () => new Worker(new URL("../workers/verify.worker.ts", import.meta.url), { type: "module" }),
+      () => engineWorker("verify"),
       { ...input },
       (out) => {
         onResult(out);

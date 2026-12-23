@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
 import {engineOracle} from '../support/engine-oracle.mjs';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 const load=createRequire(import.meta.url);
 const root=process.cwd(), evidence=process.env.REPORT_REPLAY_EVIDENCE_DIR;
 function retain(name, data) { if (evidence) { fs.mkdirSync(evidence, {recursive:true}); fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n'); } }
@@ -29,16 +30,12 @@ const other=path.join(tmp,'other.json');oracle.buildCatalogue(extraction,[['othe
 const otherBody=path.join(tmp,'other.body.json');oracle.compareBody(comparison,reference,other,otherBody);
 const alteredConfig=path.join(tmp,'changed-config.json');const changed=JSON.parse(fs.readFileSync(comparison));changed.mergeGap++;fs.writeFileSync(alteredConfig,JSON.stringify(changed)+'\n');
 const requests=[];
-let failWasm=false;
-let holdWasm=false; const held=[];
 let diagnostic=()=>({requests});
 const server=http.createServer((req,res)=>{
  const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
  const file=path.resolve(root,'out','.'+(pathname==='/'?'/index.html':pathname));
  if(!file.startsWith(path.join(root,'out')+path.sep)){res.writeHead(403).end();return;}
  requests.push(pathname);
- if (holdWasm && pathname==='/wasm/tw_wasm.wasm') {held.push(res);return;}
- if (failWasm && pathname==='/wasm/tw_wasm.wasm') {res.writeHead(503).end();return;}
  if(!fs.existsSync(file)){res.writeHead(404).end();return;}
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.wasm')?'application/wasm':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(file));
 });
@@ -76,6 +73,7 @@ try {
  await call('Page.enable');await call('Runtime.enable');await call('Page.bringToFront');
  await call('Network.enable');
  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:download,eventsEnabled:true});
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:HOLD_JOBS});const jobs=jobHold(evaluate);
  await call('Page.navigate',{url:origin});
  await wait(`document.readyState==='complete'`);await delay(1000);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Replay report').focus()`);await key('Enter');
@@ -213,14 +211,14 @@ try {
  assert.equal(await evaluate(`document.querySelector('pre').querySelectorAll('img,script').length`),0);
  await select('#replay-candidate',[candidate]);await select('#replay-loaded',[bad]);await run();await wait(`document.body.innerText.includes('is not a Traceweave report or report body')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
- await select('#replay-loaded',[oracle.native?fullReport:expected]);await select('#replay-suppression',[other]);holdWasm=true;await run();
- for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
+ await select('#replay-loaded',[oracle.native?fullReport:expected]);await select('#replay-suppression',[other]);await jobs.hold();await run();
+ assert(await jobs.held(),'the job is running');
  assert.equal(await evaluate(`document.querySelectorAll('section[aria-labelledby="replay-title"] .replay-file button:disabled').length`),6)
  await focus('Cancel replay');await key('Enter');await wait(`document.body.innerText.includes('Cancelled. No replay output')`);
- holdWasm=false;for(const res of held)if(!res.destroyed)res.end(fs.readFileSync(path.join(root,'out/wasm/tw_wasm.wasm')));
+ await jobs.release();
  await delay(300);assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),false);
  await evaluate(`document.querySelector('button[aria-label="Clear suppression catalogue"]').click()`)
- failWasm=true;await run();await wait(`!!document.querySelector('[role="alert"]')`);failWasm=false;await run();await wait(`document.querySelector('[role="status"]').textContent==='Reproduced.'`);
+ await jobs.breakJobs();await run();await wait(`!!document.querySelector('[role="alert"]')`);await jobs.release();await run();await wait(`document.querySelector('[role="status"]').textContent==='Reproduced.'`);
  const large=path.join(tmp,'large.json');fs.writeFileSync(large,Buffer.alloc(8388609));await select('#replay-loaded',[large]);await wait(`document.body.innerText.includes('refused before reading')`);
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download recomputed body')`),true,'the finished replay belongs to the files still selected');
  const report={chrome:await send('Browser.getVersion'),cliStamp:stamp,nativeParity:oracle.native,bodyAndFullReportReplay:oracle.native,exactDownloadByteEquality:true,bodySha256:createHash('sha256').update(fs.readFileSync(expected)).digest('hex'),changedConfigMismatch:true,changedFileNamed:true,swappedCataloguesNamed:true,formatDetectedWithoutSelect:true,singleHeadline:true,malformedDependencyRejected:true,malformedLoadedReportRefused:true,missingDependencyBeforeWorker:true,oversizeEarlyRefusal:true,staleOutputInvalidated:true,assetCancellation:true,assetFailureRetry:true,noHtmlElementsInPreview:true,keyboard:['Enter navigation','Enter replay both formats','Enter download both formats','Enter Cancel'],limitations:['CDP file injection substitutes for chooser','No full keyboard-only/AT/visual acceptance','Controlled asset-load cancellation only','Loopback correctness, not OS network denial'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown')};

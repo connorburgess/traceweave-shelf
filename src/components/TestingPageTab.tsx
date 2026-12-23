@@ -2,6 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import recipes from "../../public/testing-fixtures/recipes.json";
 import expected from "../../public/testing-fixtures/expected.json";
+import inputs from "@/lib/testing-inputs.json";
+import { engineWorker } from "@/lib/page-load";
+import type { CoreWorker } from "@/lib/core-job";
+import { getComparisonConfigJson, getExtractionConfigJson } from "@/lib/wasm";
 import { highlightedSegments, TEST_SOURCE_LIMIT } from "@/lib/testing-page";
 import type { TestingResult, TestingRegion } from "@/lib/testing-page";
 import type { NamedOperation } from "@/lib/testing-operations";
@@ -10,18 +14,20 @@ import { DraftBadge, MatchingNote } from "./MatchingNote";
 const modeName=(m:string)=>m==="exact"?"Exact wording":m==="normalized"?"With names ignored":m;
 const outcomeWord=(c:string)=>c==="match"?"Caught":c==="abstain"?"Uncertain":c==="no-match"?"Missed":c;
 const encoder=new TextEncoder();
+/** The reviewed files of one example. They are part of the page; tests/testing-page/check.mjs checks them against public/testing-fixtures. */
+const texts=(id:string)=>{const c=recipes.cases.find(x=>x.id===id)!;return {sample:inputs[c.sample as keyof typeof inputs],copy:inputs[c.transformed as keyof typeof inputs]};};
+const configs={extraction:encoder.encode(getExtractionConfigJson("go-tokens")),comparison:encoder.encode(getComparisonConfigJson("go-tokens"))};
 const expectation=(id:string)=>expected.cases.find(c=>c.id===id)!;
 /** `shown` is false while the tab is hidden: the live comparison waits until it is shown again. */
 export function TestingPageTab({shown=true}:{shown?:boolean}={}){
-  const [id,setId]=useState("D1"),[sample,setSample]=useState(""),[copy,setCopy]=useState("");
-  const [configs,setConfigs]=useState<{extraction:Uint8Array;comparison:Uint8Array}|null>(null);
+  const [id,setId]=useState("D1"),[sample,setSample]=useState(texts("D1").sample),[copy,setCopy]=useState(texts("D1").copy);
   const [result,setResult]=useState<TestingResult|null>(null),[error,setError]=useState("");
-  const [status,setStatus]=useState("Loading reviewed sample…"),[loading,setLoading]=useState(true);
+  const [status,setStatus]=useState("Comparing the first example…");
   const [paused,setPaused]=useState(false),[mode,setMode]=useState("normalized"),[retry,setRetry]=useState(0);
   const [operationSide,setOperationSide]=useState<"sample"|"copy">("sample"),[renameFrom,setRenameFrom]=useState("total"),[renameTo,setRenameTo]=useState("renamedTotal");
   const [fragmentFirst,setFragmentFirst]=useState("1"),[fragmentCount,setFragmentCount]=useState("5"),[fragment,setFragment]=useState<{text:string;side:string}|null>(null);
   const [operationNote,setOperationNote]=useState("");
-  const job=useRef<Worker|null>(null),epoch=useRef(0),alive=useRef(true);
+  const job=useRef<CoreWorker|null>(null),epoch=useRef(0),alive=useRef(true);
   const [pending,setPending]=useState(true);
   const canCancel=useRef(true);
   const cancelButton=useRef<HTMLButtonElement>(null),statusMessage=useRef<HTMLParagraphElement>(null);
@@ -31,42 +37,29 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
     setPending(next);
     if(!next&&cancelButton.current===document.activeElement)statusMessage.current?.focus();
   }
-  const recipeRequested=useRef(true);
   // The inputs the shown live result was computed from, so returning to the tab does not recompute it.
-  const computedFor=useRef<{sample:string;copy:string;configs:object}|null>(null);
-  const recipeLoad=useRef<{generation:number;controller:AbortController|null}>({generation:0,controller:null});
+  const computedFor=useRef<{sample:string;copy:string}|null>(null);
   const recipe=recipes.cases.find(c=>c.id===id)!;
-  function invalidate(){computedFor.current=null;recipeRequested.current=false;recipeLoad.current.generation++;recipeLoad.current.controller?.abort();recipeLoad.current.controller=null;epoch.current++;job.current?.terminate();job.current=null;setResult(null);setError("");}
+  function invalidate(){computedFor.current=null;epoch.current++;job.current?.terminate();job.current=null;setResult(null);setError("");}
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;job.current?.terminate();job.current=null;};},[]);
   useEffect(()=>{
-    if(!recipeRequested.current)return;
-    const operation=recipeLoad.current,controller=new AbortController(),generation=++operation.generation;operation.controller=controller;let active=true;
-    const current=()=>recipeRequested.current&&active&&alive.current&&!controller.signal.aborted&&operation.generation===generation;
-    const read=async(path:string)=>{const r=await fetch(`/testing-fixtures/${path}`,{signal:controller.signal});if(!r.ok)throw new Error("Reviewed fixture assets unavailable. Retry loading the recipe.");const b=new Uint8Array(await r.arrayBuffer());if(b.length>TEST_SOURCE_LIMIT)throw new Error("Fixture asset exceeds testing cap.");return b;};
-    Promise.all([read(recipe.sample),read(recipe.transformed),read("config/config-go.json"),read("config/comparison-config.json")]).then(([a,b,extraction,comparison])=>{
-      if(!current())return;
-      const decoder=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});setSample(decoder.decode(a));setCopy(decoder.decode(b));setConfigs({extraction,comparison});setPaused(false);setLoading(false);
-    }).catch(err=>{if(!current())return;markPending(false);setError(err instanceof Error?err.message:"Fixture loading failed.");setLoading(false);setStatus("Recipe unavailable.");});
-    return()=>{active=false;controller.abort();if(operation.generation===generation){operation.generation++;operation.controller=null;}};
-  },[recipe,retry]);
-  useEffect(()=>{
-    if(!configs||paused||loading||!shown)return;
+    if(paused||!shown)return;
     const done=computedFor.current;
-    if(done&&done.sample===sample&&done.copy===copy&&done.configs===configs)return;
+    if(done&&done.sample===sample&&done.copy===copy)return;
     markPending(true);
     const ticket=++epoch.current;
     const a=encoder.encode(sample),b=encoder.encode(copy);
-    let active=true,owned:Worker|null=null;
+    let active=true,owned:CoreWorker|null=null;
     const timer=setTimeout(()=>{
       if(!active||epoch.current!==ticket)return;
       if(a.length>TEST_SOURCE_LIMIT||b.length>TEST_SOURCE_LIMIT){markPending(false);setError("Each editor is limited to 65,536 UTF-8 bytes. Shorten the input.");setStatus("Input refused before worker creation.");return;}
       try{
-        const worker=new Worker(new URL("../workers/testing-page.worker.ts",import.meta.url),{type:"module"});owned=worker;job.current=worker;setStatus("Computing live browser result…");
+        const worker=engineWorker("testing-page");owned=worker;job.current=worker;setStatus("Computing live browser result…");
         worker.onmessage=({data}:MessageEvent<{result?:TestingResult;error?:string}>)=>{
           if(!active||epoch.current!==ticket||job.current!==worker)return;
           markPending(false);
           if(data.error){setError(data.error);setStatus("Live computation failed; no result available.");}
-          if(data.result){computedFor.current={sample,copy,configs};setResult(data.result);setStatus("Live browser result updated.");}
+          if(data.result){computedFor.current={sample,copy};setResult(data.result);setStatus("Live browser result updated.");}
           worker.terminate();job.current=null;
         };
         worker.onerror=()=>{if(!active||epoch.current!==ticket||job.current!==worker)return;markPending(false);setError("Worker or engine assets failed. Retry live comparison.");setStatus("Live result unavailable.");worker.terminate();job.current=null;};
@@ -74,9 +67,9 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
       }catch(err){owned?.terminate();job.current=null;markPending(false);setError(err instanceof Error?err.message:"Worker unavailable.");setStatus("Live result unavailable.");}
     },350);
     return()=>{active=false;clearTimeout(timer);owned?.terminate();if(job.current===owned)job.current=null;};
-  },[sample,copy,configs,paused,loading,retry,shown]);
-  function choose(next:string){setFragment(null);setOperationNote("");invalidate();markPending(true);recipeRequested.current=true;setLoading(true);setStatus("Loading reviewed fixture bytes…");setPaused(true);setId(next);if(next===id)setRetry(x=>x+1);}
-  function edit(side:"sample"|"copy",value:string){setFragment(null);setOperationNote("");invalidate();markPending(!!configs);setStatus(configs?"Edits pending; comparison updates after a short pause…":"Configuration not loaded. Use Retry / reset recipe before computing.");setPaused(false);if(side==="sample")setSample(value);else setCopy(value);}
+  },[sample,copy,paused,retry,shown]);
+  function choose(next:string){setFragment(null);setOperationNote("");invalidate();markPending(true);setStatus("Example loaded; the comparison follows after a short pause…");setPaused(false);setId(next);setSample(texts(next).sample);setCopy(texts(next).copy);setRetry(x=>x+1);}
+  function edit(side:"sample"|"copy",value:string){setFragment(null);setOperationNote("");invalidate();markPending(true);setStatus("Edits pending; comparison updates after a short pause…");setPaused(false);if(side==="sample")setSample(value);else setCopy(value);}
   async function file(side:"sample"|"copy",files:File[]){
     setFragment(null);setOperationNote("");invalidate();setPaused(true);const ticket=epoch.current;
     try{
@@ -85,7 +78,7 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
       markPending(true);
       const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await files[0].arrayBuffer());
       if(!alive.current||epoch.current!==ticket)return;
-      markPending(!!configs);
+      markPending(true);
       if(text===(side==="sample"?sample:copy))setRetry(x=>x+1);
       setPaused(false);if(side==="sample")setSample(text);else setCopy(text);
     }catch(err){if(!alive.current||epoch.current!==ticket)return;markPending(false);setError(err instanceof Error?err.message:"Cannot read UTF-8 file.");setStatus("File refused; no current result.");}
@@ -96,16 +89,15 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
     if(shown||!job.current)return;
     invalidate();setPaused(false);setOperationNote("The named operation stopped when you left this tab; editor text is unchanged. Apply it again if you still want it.");
   },[shown]);
-  function cancel(){if(!canCancel.current)return;markPending(false);invalidate();setPaused(true);setLoading(false);setStatus(configs?"Cancelled. Existing editor bytes retained; edit or retry to compute a new result.":"Cancelled. Use Retry / reset recipe to load inputs and configuration.");}
+  function cancel(){if(!canCancel.current)return;markPending(false);invalidate();setPaused(true);setStatus("Cancelled. Existing editor bytes retained; edit or retry to compute a new result.");}
   function operate(kind:NamedOperation){
     const captured=fragment;
     setOperationNote("");invalidate();setPaused(true);const ticket=epoch.current;
     try{
-      if(!configs||loading)throw new Error("Load configuration before applying a named operation.");
       if(kind==="embed"&&!captured)throw new Error("Copy a fragment first; embedding consumes that visible snapshot.");
       markPending(true);
       const input=kind==="embed"?captured!.text:operationSide==="sample"?sample:copy;
-      const worker=new Worker(new URL("../workers/testing-page.worker.ts",import.meta.url),{type:"module"});job.current=worker;setStatus("Applying named operation in worker…");
+      const worker=engineWorker("testing-page");job.current=worker;setStatus("Applying named operation in worker…");
       const fail=(message:string)=>{markPending(false);worker.terminate();job.current=null;setError(message);setOperationNote("");setStatus("Named operation refused; editor bytes unchanged and old result cleared.");};
       worker.onmessage=({data}:MessageEvent<{operationOutput?:string;error?:string}>)=>{
         if(!alive.current||epoch.current!==ticket||job.current!==worker)return;
@@ -128,11 +120,11 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
   const selfCheck=id==="C-identical"?Object.values(pair?.modes??{}).length===2&&Object.values(pair?.modes??{}).every(m=>m.outcome.class==="match"&&Object.values(m.containment).every(c=>c.denominator>0&&c.numerator===c.denominator)):id==="C-unrelated"?Object.values(pair?.modes??{}).length===2&&Object.values(pair?.modes??{}).every(m=>m.outcome.class==="no-match"):null;
   function editor(side:"sample"|"copy",title:string,value:string){
     const spans=(live?.regions??[]).map((r:TestingRegion)=>side==="sample"?r.referenceSpan:r.candidateSpan);
-    return <div className={styles.editor} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!loading)void file(side,Array.from(e.dataTransfer.files));}}>
+    return <div className={styles.editor} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void file(side,Array.from(e.dataTransfer.files));}}>
       <label className="field-label" htmlFor={`testing-${side}`}>{title}</label>
-      <textarea id={`testing-${side}`} className={`textarea mono ${styles.source}`} value={value} disabled={loading} spellCheck={false} onChange={e=>edit(side,e.target.value)}/>
+      <textarea id={`testing-${side}`} className={`textarea mono ${styles.source}`} value={value} spellCheck={false} onChange={e=>edit(side,e.target.value)}/>
       <label className="field-label" htmlFor={`testing-file-${side}`}>Choose or drop a .go file</label>
-      <input id={`testing-file-${side}`} type="file" accept=".go" disabled={loading} onChange={e=>{void file(side,Array.from(e.target.files??[]));e.target.value="";}}/>
+      <input id={`testing-file-${side}`} type="file" accept=".go" onChange={e=>{void file(side,Array.from(e.target.files??[]));e.target.value="";}}/>
       <p className="field-hint">{encoder.encode(value).length.toLocaleString("en-US")} bytes of 64 KB</p>
       {result&&<div><h3 className={styles.small}>Highlighted passages ({modeName(mode)})</h3><pre className={styles.regions}>{highlightedSegments(value,spans).map((s,i)=>s.marked?<mark key={i}>{s.text}</mark>:s.text)}</pre></div>}
     </div>;
@@ -168,9 +160,9 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
       <h2>Operations on current input</h2>
       <p>Try your own edits. Each action reads the chosen editor and writes the result into the transformed copy; pick Transformed copy to chain edits. The output may not be valid Go.</p>
       <label className="field-label" htmlFor="operation-side">Current operation input</label><select id="operation-side" className="input" value={operationSide} onChange={e=>setOperationSide(e.target.value as "sample"|"copy")}><option value="sample">Sample</option><option value="copy">Transformed copy</option></select>
-      <div className={styles.controls}><button className="btn" type="button" disabled={loading||!configs} onClick={()=>operate("reformat")}>Reformat current input</button><button className="btn" type="button" disabled={loading||!configs} onClick={()=>operate("reorder")}>Reorder current declarations</button><button className="btn" type="button" disabled={loading||!configs} onClick={()=>operate("evasion")}>Insert tokens at evasion interval</button></div>
-      <div className={styles.controls}><div><label className="field-label" htmlFor="rename-from">Identifier to rename</label><input id="rename-from" maxLength={64} className="input" value={renameFrom} onChange={e=>setRenameFrom(e.target.value)}/></div><div><label className="field-label" htmlFor="rename-to">Fresh identifier</label><input id="rename-to" maxLength={64} className="input" value={renameTo} onChange={e=>setRenameTo(e.target.value)}/></div><button className="btn" type="button" disabled={loading||!configs} onClick={()=>operate("rename")}>Rename current identifiers</button></div>
-      <div className={styles.controls}><div><label className="field-label" htmlFor="fragment-first">First token (1-based)</label><input id="fragment-first" className="input" type="number" min="1" step="1" value={fragmentFirst} onChange={e=>setFragmentFirst(e.target.value)}/></div><div><label className="field-label" htmlFor="fragment-count">Token count</label><input id="fragment-count" className="input" type="number" min="1" step="1" value={fragmentCount} onChange={e=>setFragmentCount(e.target.value)}/></div><button className="btn" type="button" disabled={loading||!configs} onClick={()=>operate("fragment")}>Copy current fragment</button><button className="btn" type="button" disabled={loading||!configs||!fragment} onClick={()=>operate("embed")}>Embed captured fragment</button></div>
+      <div className={styles.controls}><button className="btn" type="button" onClick={()=>operate("reformat")}>Reformat current input</button><button className="btn" type="button" onClick={()=>operate("reorder")}>Reorder current declarations</button><button className="btn" type="button" onClick={()=>operate("evasion")}>Insert tokens at evasion interval</button></div>
+      <div className={styles.controls}><div><label className="field-label" htmlFor="rename-from">Identifier to rename</label><input id="rename-from" maxLength={64} className="input" value={renameFrom} onChange={e=>setRenameFrom(e.target.value)}/></div><div><label className="field-label" htmlFor="rename-to">Fresh identifier</label><input id="rename-to" maxLength={64} className="input" value={renameTo} onChange={e=>setRenameTo(e.target.value)}/></div><button className="btn" type="button" onClick={()=>operate("rename")}>Rename current identifiers</button></div>
+      <div className={styles.controls}><div><label className="field-label" htmlFor="fragment-first">First token (1-based)</label><input id="fragment-first" className="input" type="number" min="1" step="1" value={fragmentFirst} onChange={e=>setFragmentFirst(e.target.value)}/></div><div><label className="field-label" htmlFor="fragment-count">Token count</label><input id="fragment-count" className="input" type="number" min="1" step="1" value={fragmentCount} onChange={e=>setFragmentCount(e.target.value)}/></div><button className="btn" type="button" onClick={()=>operate("fragment")}>Copy current fragment</button><button className="btn" type="button" disabled={!fragment} onClick={()=>operate("embed")}>Embed captured fragment</button></div>
       {fragment&&<div><label className="field-label" htmlFor="testing-fragment">Captured fragment from {fragment.side} · stage 1, before embedding</label><textarea id="testing-fragment" className="textarea mono" readOnly value={fragment.text}/></div>}
       <p role="note">{operationNote}</p>
       <p className="field-hint">What each edit does exactly, and its limits, is in the <a href="https://github.com/connorburgess/traceweave-shelf/blob/main/docs/testing-page.md" target="_blank" rel="noreferrer">matching examples docs on GitHub</a>.</p>
