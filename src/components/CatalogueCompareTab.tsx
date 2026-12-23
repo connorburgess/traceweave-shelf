@@ -2,12 +2,17 @@
 import { useEffect, useRef, useState } from "react";
 import { admitComparison, admitCandidateSourceMetadata, catalogueProfileFromTail, checkDocument, CONFIG_LIMIT, CATALOGUE_LIMIT, PROFILE_TAIL_BYTES, SHIPPED_COMPARISON_CONFIGS } from "@/lib/catalogue-compare";
 import type { CatalogueProfile, CompareFiles, CatalogueComparisonResult } from "@/lib/catalogue-compare";
+import { afterRefusedSources, displayFilename } from "@/lib/fingerprint";
 import { outcomeWords, rejectionHint } from "@/lib/report-summary";
 const empty: CompareFiles = {mode:"catalogues",reference:null,candidate:null,comparisonConfig:null,extractionConfig:null,sources:[]};
 type DocumentKey = "reference"|"candidate"|"comparisonConfig"|"extractionConfig";
+/** About files Shelf did not take. `count` makes a repeated refusal a new alert, so it is announced again. */
+type Refusal = {message:string;names:string[];count:number};
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
+/** The refusal names the file still selected, so the button is not described by that file twice. */
+const describedBy = (id:string,refused:boolean,kept:boolean) => refused?kept?`${id}-error`:`${id}-selection ${id}-error`:`${id}-selection`;
 const ROW_HEADER = { textTransform: "none", fontFamily: "inherit", fontSize: "inherit", letterSpacing: 0, background: "transparent", color: "inherit", fontWeight: 500 } as const;
 const GO_CONFIG = SHIPPED_COMPARISON_CONFIGS["go-tokens"];
 export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
@@ -17,7 +22,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   function setResult(value:CatalogueComparisonResult|null){currentResult.current=value;setResultState(value);}
   const {busy,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select the catalogues to compare.");
   const [error,setError] = useState("");
-  const [refusals,setRefusals]=useState<Partial<Record<DocumentKey|"sources",string>>>({});
+  const [refusals,setRefusals]=useState<Partial<Record<DocumentKey|"sources",Refusal>>>({});
   // K1: the reference catalogue's profile picks Shelf's shipped comparison configuration, if there is one.
   const [profile,setProfile]=useState<CatalogueProfile>({state:"none"});
   const [shippedConfig,setShippedConfig]=useState<File|null>(null);
@@ -41,33 +46,29 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
     }catch{if(request===profileRequest.current)setShippedConfigError(true);}
   }
   function invalidate() {stop();setResult(null);setError("");setStatus("Inputs changed. Run a new comparison.");}
+  /** The selection did not change, so its result, downloads and status stay too. */
+  function refuse(key:DocumentKey|"sources",err:unknown,files:File[]){
+    const message=err instanceof Error&&err.message?err.message:"Refused before reading.";
+    setRefusals(previous=>({...previous,[key]:{message,names:files.map(f=>f.name),count:(previous[key]?.count??0)+1}}));
+  }
   function selectDocument(key:DocumentKey, label:string, file:File|null) {
     if (busy) return;
-    invalidate();
-    if(key==="reference")resetProfile();
-    let accepted=file, refusal="";
     try {if(file) checkDocument(file,key.includes("Config")?CONFIG_LIMIT:CATALOGUE_LIMIT,label);}
-    catch(err) {
-      accepted=null;
-      refusal=err instanceof Error&&err.message?err.message:"File refused before reading.";
-      setStatus("File refused. Check the highlighted field.");
-    }
-    setSelection(s=>({...s,[key]:accepted}));
-    setRefusals(previous=>({...previous,[key]:refusal}));
-    if(accepted&&key==="reference")void detectProfile(accepted);
+    catch(err) {refuse(key,err,[file!]);return;}
+    setRefusals(previous=>({...previous,[key]:undefined}));
+    // Clear with nothing selected only takes the refusal away.
+    if(!file&&!selection[key])return;
+    invalidate();
+    setSelection(s=>({...s,[key]:file}));
+    if(key==="reference"){resetProfile();if(file)void detectProfile(file);}
   }
   function selectSources(files:File[]) {
     if (busy) return;
-    invalidate();
-    let accepted=files, refusal="";
     try {admitCandidateSourceMetadata(files);}
-    catch(err) {
-      accepted=[];
-      refusal=err instanceof Error&&err.message?err.message:"Source selection refused before reading.";
-      setStatus("Files refused. Check the highlighted field.");
-    }
-    setSelection(s=>({...s,sources:accepted}));
-    setRefusals(previous=>({...previous,sources:refusal}));
+    catch(err) {refuse("sources",err,files);return;}
+    setRefusals(previous=>({...previous,sources:undefined}));
+    invalidate();
+    setSelection(s=>({...s,sources:files}));
   }
   const ownConfig=selection.comparisonConfig;
   const comparisonConfig=ownConfig??shippedConfig;
@@ -98,13 +99,16 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       <div className="catalogue-file-row">
         <button type="button" className="btn" id={`${id}-choose`} disabled={busy}
           aria-labelledby={`${id}-action ${id}-label`}
-          aria-describedby={refusal?`${id}-selection ${id}-error`:`${id}-selection`}
+          aria-describedby={describedBy(id,!!refusal,!!file)}
           onClick={()=>document.getElementById(id)?.click()}><span id={`${id}-action`}>Choose file</span></button>
         <span id={`${id}-selection`} aria-live="polite">{file?<>Selected file <bdi>{file.name}</bdi></>:"No file selected"}</span>
         {key==="comparisonConfig"&&(file||refusal)&&<button type="button" className="btn btn-ghost" disabled={busy} aria-label="Clear comparison configuration"
           onClick={()=>{selectDocument(key,label,null);document.getElementById(`${id}-choose`)?.focus();}}>Clear</button>}
       </div>
-      {refusal&&<p className="field-error" role="alert" id={`${id}-error`}>{refusal}{key==="comparisonConfig"&&` ${configAfterRefusal()}`}</p>}
+      {refusal&&<p key={refusal.count} className="field-error" role="alert" id={`${id}-error`}>
+        <bdi>{displayFilename(refusal.names[0])}</bdi> was refused. {refusal.message}
+        {file?<> Still selected: <bdi>{displayFilename(file.name)}</bdi>, chosen earlier.</>:key==="comparisonConfig"&&` ${configAfterRefusal()}`}
+      </p>}
     </div>;
   }
   /** Same design as field(), for several files. The list holds only files Shelf accepted. */
@@ -121,11 +125,13 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       <div className="catalogue-file-row">
         <button type="button" className="btn" id={`${id}-choose`} disabled={busy}
           aria-labelledby={`${id}-action ${id}-label`}
-          aria-describedby={refusal?`${id}-selection ${id}-error`:`${id}-selection`}
+          aria-describedby={describedBy(id,!!refusal,files.length>0)}
           onClick={()=>document.getElementById(id)?.click()}><span id={`${id}-action`}>Choose files</span></button>
         <span id={`${id}-selection`} aria-live="polite">{files.length?`${files.length} ${files.length===1?"file":"files"} selected`:"No files selected"}</span>
       </div>
-      {refusal&&<p className="field-error" role="alert" id={`${id}-error`}>{refusal}</p>}
+      {refusal&&<p key={refusal.count} className="field-error" role="alert" id={`${id}-error`}>
+        {refusal.message}{afterRefusedSources(refusal.message,refusal.names,files.map(f=>f.name))}
+      </p>}
       {files.length>0&&<ul>{files.map(f=><li key={f.name}>{f.name} — {f.size} bytes</li>)}</ul>}
     </div>;
   }
@@ -157,10 +163,10 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
         <li><strong>Comparison configuration</strong>: tells the engine how to compare. Shelf picks it for Go catalogues; other profiles aren&rsquo;t available in Shelf yet.</li>
       </ul>
       <label className="field-label" htmlFor="catalogue-path">What are you comparing?</label>
-      <select id="catalogue-path" className="input" disabled={busy} value={selection.mode} onChange={e=>{invalidate();resetProfile();setRefusals({});setSelection({...empty,mode:e.target.value as CompareFiles["mode"]});}}>
+      <select id="catalogue-path" className="input" disabled={busy} value={selection.mode} onChange={e=>{invalidate();resetProfile();setRefusals({});setSelection({...empty,mode:e.target.value as CompareFiles["mode"]});setStatus("Comparison type changed. Select the files again.");}}>
         <option value="catalogues">Two catalogues</option><option value="sources">Catalogue and source files</option>
       </select>
-      <p className="field-hint">Catalogues up to 4 MB, configurations up to 64 KB, up to 32 source files of 1 MB each. Choosing a new catalogue, configuration or set of source files replaces the previous one, even if the new one is refused.</p>
+      <p className="field-hint">Catalogues up to 4 MB, configurations up to 64 KB, up to 32 source files of 1 MB each. Choosing a new catalogue, configuration or set of source files replaces the previous one. If Shelf refuses the new one, it keeps the previous one and any result made from it.</p>
       {field("reference","Reference catalogue")}
       {configNote()}
       {selection.mode==="catalogues"?field("candidate","Candidate catalogue"):<>
@@ -202,7 +208,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
         </>}
         <p>To re-check this report later in Replay report, keep the report, the comparison configuration, the reference catalogue and the candidate catalogue{selection.mode==="sources"?" (Shelf built it from your source files: download it below)":""}.</p>
         <button type="button" className="btn" onClick={()=>download(result,result.bytes,"comparison.body.json")}>Download report</button>{" "}
-        {result.candidateCatalogue&&<button type="button" className="btn" onClick={()=>download(result,result.candidateCatalogue!,"candidate.catalogue.json")}>Download candidate fingerprint file (needed to re-check this report)</button>}
+        {result.candidateCatalogue&&<button type="button" className="btn" style={{whiteSpace:"normal"}} onClick={()=>download(result,result.candidateCatalogue!,"candidate.catalogue.json")}>Download candidate fingerprint file (needed to re-check this report)</button>}
         <details className="verification-details" style={{ marginTop: "1rem" }}>
           <summary>Technical details</summary>
           <p>Status: {result.status}. Rejection: {result.rejection??"none"}. Pairs: {result.pairCount}.</p>

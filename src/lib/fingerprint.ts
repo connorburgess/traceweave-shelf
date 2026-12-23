@@ -29,6 +29,18 @@ export function displayFilename(name: string): string {
     ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`) || "(empty name)";
 }
 
+/**
+ * Said after a refused choice of source files: none of them is used, and which files still are.
+ * The chosen files are named here only when the refusal itself names none of them.
+ */
+export function afterRefusedSources(message: string, chosen: readonly string[], kept: readonly string[]): string {
+  const short = (names: readonly string[]) => names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ");
+  const names = chosen.map(displayFilename);
+  const named = names.some(name => message.includes(name));
+  const none = names.length > 1 ? ` None of the ${names.length} files just chosen${named ? "" : ` (${short(names)})`} is in use.` : "";
+  return none + (kept.length ? ` Still selected: ${short(kept)}, chosen earlier.` : "");
+}
+
 export function isSourceName(name: string): boolean {
   return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name);
 }

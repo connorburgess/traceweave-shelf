@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { admitSources, displayFilename, EXTENSIONS, FILE_LIMIT, isSourceName, SourceNameError } from "@/lib/fingerprint";
+import { admitSources, afterRefusedSources, displayFilename, EXTENSIONS, FILE_LIMIT, isSourceName, SourceNameError } from "@/lib/fingerprint";
 import type { FingerprintOutput } from "@/lib/fingerprint";
 import { suggestSubjectLabel } from "@/lib/registration-label";
 import { COMPARE_PROFILES } from "@/lib/wasm";
@@ -39,7 +39,9 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   const [profile, setProfile] = useState<CompareProfileId>("go-tokens");
   const [files, setFiles] = useState<File[]>([]);
   const {busy:running,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,canDownload,invalidate,run}=useCoreJob(lease,"Select files and an extraction profile.");
-  const [error, setError] = useState<string | ReturnType<typeof filenameHints>>("");
+  const [error, setError] = useState("");
+  // About files Shelf did not take. `count` makes a repeated refusal a new alert, so it is announced again.
+  const [refusal, setRefusal] = useState<{ message: string; hints: ReturnType<typeof filenameHints> | null; names: string[]; count: number } | null>(null);
   const [result, setResultState] = useState<FingerprintOutput | null>(null);
   const currentResult=useRef<FingerprintOutput|null>(null);
   function setResult(value:FingerprintOutput|null){currentResult.current=value;setResultState(value);}
@@ -49,22 +51,25 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
 
   function select(next: File[]) {
     if (running) return;
-    invalidate();
-    setResult(null);
-    setFiles([]);
-    setError("");
     try {
       admitSources(next, profile);
-      setFiles(next);
-      setStatus(`${next.length} ${next.length === 1 ? "file" : "files"} selected. Ready to fingerprint.`);
     } catch (err) {
-      if (err instanceof SourceNameError) {
-        setError(filenameHints(next.map(file => file.name), EXTENSIONS[profile]));
-      } else {
-        setError(err instanceof Error ? err.message : "Unable to select files.");
-      }
-      setStatus("Selection refused; no files were read.");
+      // The selection did not change, so its result, download and status stay too.
+      const names = next.map(file => file.name);
+      setRefusal(previous => ({
+        message: err instanceof Error ? err.message : "Unable to select files.",
+        hints: err instanceof SourceNameError ? filenameHints(names, EXTENSIONS[profile]) : null,
+        names,
+        count: (previous?.count ?? 0) + 1,
+      }));
+      return;
     }
+    invalidate();
+    setResult(null);
+    setFiles(next);
+    setError("");
+    setRefusal(null);
+    setStatus(`${next.length} ${next.length === 1 ? "file" : "files"} selected. Ready to fingerprint.`);
   }
 
   function cancel() {
@@ -92,6 +97,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const afterRefusal = refusal && afterRefusedSources(refusal.hints ? refusal.names.map(displayFilename).join() : refusal.message, refusal.names, files.map(f => f.name)).trim();
   const okCount=result?result.outcomes.filter(o=>o.code==="ok").length:0;
   const skipped=result?result.outcomes.length-okCount:0;
   return <section aria-labelledby="fingerprint-title">
@@ -103,19 +109,19 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
     <div className="panel" style={{ overflowWrap: "anywhere" }}>
       <label className="field-label" htmlFor="fingerprint-profile">Fingerprint profile</label>
       <select id="fingerprint-profile" className="input" value={profile} disabled={running}
-        onChange={e => { invalidate(); setProfile(e.target.value as CompareProfileId); setFiles([]); setResult(null); setError(""); if (input.current) input.current.value = ""; setStatus("Profile changed. Select matching source files."); }}>
+        onChange={e => { invalidate(); setProfile(e.target.value as CompareProfileId); setFiles([]); setResult(null); setError(""); setRefusal(null); if (input.current) input.current.value = ""; setStatus("Profile changed. Select matching source files."); }}>
         {Object.values(COMPARE_PROFILES).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
       </select>
       <div className="dropzone" style={{ marginTop: "0.85rem", cursor: "default" }} onDragOver={e => e.preventDefault()}
         onDrop={e => { e.preventDefault(); if (!running) select(Array.from(e.dataTransfer.files)); }}>
         {/* Reset the picker for repeat selections. The list below holds the accepted files. */}
         <input ref={input} id="fingerprint-files" hidden type="file" multiple accept={EXTENSIONS[profile]}
-          aria-label="Choose source files" disabled={running} aria-invalid={Array.isArray(error)}
+          aria-label="Choose source files" disabled={running} aria-invalid={!!refusal}
           onChange={e => { select(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
         <div className="fingerprint-picker">
           <button id="fingerprint-choose" type="button" className="btn" disabled={running}
             onClick={() => input.current?.click()}
-            aria-describedby={Array.isArray(error)
+            aria-describedby={refusal
               ? "fingerprint-selection fingerprint-drop fingerprint-limits fingerprint-names"
               : "fingerprint-selection fingerprint-drop fingerprint-limits"}>
             Choose source files
@@ -126,11 +132,11 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
           Use {EXTENSIONS[profile]} files with different, lowercase names and no spaces (for example main{EXTENSIONS[profile]}).
           Up to {FILE_LIMIT} files, 1 MB each. Rename other files first.</p>
       </div>
-      {Array.isArray(error) && (
-        <div id="fingerprint-names" role="alert" className="fingerprint-names">
-          <strong>Check the filenames</strong>
+      {refusal && (
+        <div key={refusal.count} id="fingerprint-names" role="alert" className="fingerprint-names">
+          {refusal.hints ? <><strong>Check the filenames</strong>
           <ul>
-            {error.map(({ index, name, suggestion }) => (
+            {refusal.hints.map(({ index, name, suggestion }) => (
               <li key={index}>
                 File {index + 1} · <bdi>{displayFilename(name)}</bdi>
                 <div>{suggestion
@@ -141,12 +147,13 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
           </ul>
           If you rename a file, do it on your device and select it again. Shelf uses each filename as its catalogue ID.
           Use up to 64 lowercase letters (a–z), digits, dots, underscores or hyphens.
-          Start with a letter or digit.
+          Start with a letter or digit.</> : <><strong>{refusal.names.length > 1 ? "Files refused" : "File refused"}</strong>{" "}{refusal.message}</>}
+          {afterRefusal && <p>{afterRefusal}</p>}
         </div>
       )}
       <p id="fingerprint-selection" className="field-hint">
         {files.length === 0 ? "No files selected." :
-          `Current selection · ${files.length} ${files.length === 1 ? "file" : "files"}. Choosing again replaces this list.`}
+          `Current selection · ${files.length} ${files.length === 1 ? "file" : "files"}. Choosing again replaces this list. If Shelf refuses the new files, it keeps this list and any catalogue made from it.`}
       </p>
       <ul>{files.map(f => <li key={f.name}>{f.name} — {f.size.toLocaleString("en-US")} bytes</li>)}</ul>
       <p className="field-hint">Files are read in this browser and are not stored. Nothing is downloaded until you choose to.</p>
@@ -154,7 +161,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       {running && <button ref={cancelButton} type="button" className="btn" onClick={cancel}>Cancel fingerprinting</button>}
       <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite">{status}</p>
       <p aria-live="off">{heartbeat}</p>
-      {typeof error === "string" && error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error}</p>}
       {result && <div>
         <h2>Catalogue ready</h2>
         <p><strong>{okCount} {okCount === 1 ? "file" : "files"} fingerprinted, {skipped} skipped.</strong>{" "}

@@ -3,7 +3,10 @@ import { useRef, useState } from "react";
 import { admitReplay, REPORT_LIMIT } from "@/lib/report-replay";
 import type { ReplayFiles, ReplayInputCheck, ReplayInputRole, ReplayResult } from "@/lib/report-replay";
 import { CATALOGUE_LIMIT, CONFIG_LIMIT, checkDocument } from "@/lib/catalogue-compare";
+import { displayFilename } from "@/lib/fingerprint";
 type FileKey = Exclude<keyof ReplayFiles, "kind">;
+/** About a file Shelf did not take. `count` makes a repeated refusal a new alert, so it is announced again. */
+type Refusal = {message:string;name:string;count:number};
 const initial:ReplayFiles={kind:"auto",loaded:null,config:null,reference:null,candidate:null,suppression:null};
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
@@ -15,7 +18,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   function setResult(value:ReplayResult|null){currentResult.current=value;setResultState(value);}
   const {busy,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,canDownload,invalidate:stop,run}=useCoreJob(lease,"Select the saved report and the files it was made from.");
   const [error,setError]=useState("");
-  const [refusals,setRefusals]=useState<Partial<Record<FileKey,string>>>({});
+  const [refusals,setRefusals]=useState<Partial<Record<FileKey,Refusal>>>({});
   function invalidate(){stop();setResult(null);setError("");setStatus("Inputs changed. Run a new replay.");}
   function start(){
     if(busy)return;setResult(null);setError("");
@@ -29,22 +32,23 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
   function cancel(){stop();setResult(null);setError("");setStatus("Cancelled. No replay output available from this job.");}
   function field(key:FileKey,label:string){
     const id=`replay-${key}`;
-    const refusal=refusals[key];
+    const refusal=refusals[key], file=selection[key];
     const limit=key==="loaded"?REPORT_LIMIT:key==="config"?CONFIG_LIMIT:CATALOGUE_LIMIT;
     function choose(file:File|null){
       if(busy)return;
-      invalidate();
-      let accepted=file;
-      let message="";
       try{
         if(file)checkDocument(file,limit,label);
       }catch(err){
-        accepted=null;
-        message=err instanceof Error&&err.message?err.message:"Selection refused before reading.";
-        setStatus("File refused. Check the highlighted field.");
+        // The selection did not change, so its result, download and status stay too.
+        const message=err instanceof Error&&err.message?err.message:"Refused before reading.";
+        setRefusals(previous=>({...previous,[key]:{message,name:file!.name,count:(previous[key]?.count??0)+1}}));
+        return;
       }
-      setSelection(s=>({...s,[key]:accepted}));
-      setRefusals(previous=>({...previous,[key]:message}));
+      setRefusals(previous=>({...previous,[key]:undefined}));
+      // Clear with nothing selected only takes the refusal away.
+      if(!file&&!selection[key])return;
+      invalidate();
+      setSelection(s=>({...s,[key]:file}));
     }
     return <div className="replay-file">
       <label id={`${id}-label`} className="field-label" htmlFor={`${id}-choose`}>{label}</label>
@@ -57,17 +61,20 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
       <div className="replay-file-row">
         <button type="button" className="btn" id={`${id}-choose`} disabled={busy}
           aria-labelledby={`${id}-action ${id}-label`}
-          aria-describedby={refusal?`${id}-selection ${id}-error`:`${id}-selection`}
+          aria-describedby={refusal?file?`${id}-error`:`${id}-selection ${id}-error`:`${id}-selection`}
           onClick={()=>document.getElementById(id)?.click()}><span id={`${id}-action`}>Choose file</span></button>
         <span id={`${id}-selection`} aria-live="polite">
-          {selection[key]?<>Selected file <bdi>{selection[key].name}</bdi></>:"No file selected"}
+          {file?<>Selected file <bdi>{file.name}</bdi></>:"No file selected"}
         </span>
-        {key==="suppression"&&(selection[key]||refusal)&&
+        {key==="suppression"&&(file||refusal)&&
           <button type="button" className="btn btn-ghost" disabled={busy} aria-label="Clear suppression catalogue"
             onClick={()=>{choose(null);document.getElementById(`${id}-choose`)?.focus();}}>Clear</button>}
       </div>
-      {refusal&&<p className="field-error" role="alert" id={`${id}-error`}>
-        {refusal}{key==="suppression"&&" Replay will run without this catalogue unless you choose another file."}
+      {refusal&&<p key={refusal.count} className="field-error" role="alert" id={`${id}-error`}>
+        <bdi>{displayFilename(refusal.name)}</bdi> was refused. {refusal.message}
+        {/* The refusal names the file still selected, so the button is not described by that file twice. */}
+        {file?<> Still selected: <bdi>{displayFilename(file.name)}</bdi>, chosen earlier.</>
+          :key==="suppression"&&" Replay will run without this catalogue unless you choose another file."}
       </p>}
     </div>;
   }
@@ -86,7 +93,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
         <li><strong>The reference and candidate catalogues</strong> that were compared, from Fingerprint.</li>
         <li><strong>A suppression catalogue</strong>, only if the original comparison used one.</li>
       </ul>
-      <p className="field-hint">Shelf tells a report body (as downloaded from Shelf) from a full report (body and provenance) by itself. Reports and catalogues up to 4 MB each, configuration up to 64 KB. Choosing a new file replaces the previous selection, even if the new file is refused.</p>
+      <p className="field-hint">Shelf tells a report body (as downloaded from Shelf) from a full report (body and provenance) by itself. Reports and catalogues up to 4 MB each, configuration up to 64 KB. Choosing a new file replaces the previous one. If Shelf refuses the new file, it keeps the previous one and any result made from it.</p>
       {field("loaded","Saved report (report body or full report)")}{field("config","Comparison configuration (exact bytes)")}
       {field("reference","Reference catalogue (exact bytes)")}{field("candidate","Candidate catalogue (exact bytes)")}
       {field("suppression","Suppression catalogue (optional; required when the original used one)")}
@@ -98,7 +105,7 @@ export function ReportReplayTab({lease}:{lease:CoreJobLease}){
         <h2>{result.reproduced?"Reproduced: these files give exactly the same report ✓":"Not reproduced: these files give a different report"}</h2>
         {!result.reproduced&&<MismatchExplanation checks={result.inputChecks} names={{config:selection.config?.name,reference:selection.reference?.name,candidate:selection.candidate?.name,suppression:selection.suppression?.name}} />}
         <p>Reproducing a report is separate from what the comparison found. The recomputed comparison status is {result.status}{result.rejection?<> (reason code <code>{result.rejection}</code>)</>:null}.</p>
-        <p>Download exact recomputed body bytes only, with no new provenance envelope. Reports can reveal filenames, digests, spans and fingerprints; inspect before sharing.</p>
+        <p>Download exact recomputed body bytes only, with no new provenance envelope. Reports can reveal filenames, digests, match counts and matching locations; inspect before sharing.</p>
         <button className="btn" type="button" onClick={download}>Download recomputed body</button>
         <details className="verification-details" style={{ marginTop: "1rem" }}>
           <summary>Technical details</summary>
