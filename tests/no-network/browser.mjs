@@ -126,7 +126,7 @@ try {
     // The public test key only; the page may not make a new one.
     await call('Page.addScriptToEvaluateOnNewDocument', { source: `if(location.origin===${JSON.stringify(origin)}){crypto.subtle.generateKey=()=>{throw Error('TEST: new key generation forbidden')};localStorage.setItem('tw_shelf_keys_v1',${JSON.stringify(JSON.stringify([testKey]))});${init}}` });
     await call('Page.navigate', { url: origin + '/' + hash });
-    await wait(`${complete ? `document.readyState==='complete'&&` : ''}document.querySelectorAll('[role="tab"]').length>0`);
+    await wait(`${complete ? `document.readyState==='complete'&&` : ''}Object.keys(document.querySelector('[role="tab"]')??{}).some(k=>k.startsWith('__reactProps'))`); // React has taken over: earlier clicks are lost.
     const PANEL = `document.querySelector('[role="tabpanel"]:not([hidden])')`;
     const button = (label) => `Array.from(document.querySelectorAll('[role="tabpanel"]:not([hidden]) button,[role="dialog"] button,.local-strip button')).find(b=>b.textContent.trim()===${JSON.stringify(label)}&&!b.hidden)`;
     return {
@@ -138,6 +138,7 @@ try {
       text: async (value) => wait(`${PANEL}.innerText.includes(${JSON.stringify(value)})`),
       type: (selector, value) => evaluate(`(()=>{const e=${PANEL}.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:e.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true}));})()`),
       select: async (selector, files) => {
+        await wait(`!!document.querySelector(${JSON.stringify(selector)})`); // A tab opened by its address appears a moment after the page.
         const doc = await call('DOM.getDocument');
         const { nodeId } = await call('DOM.querySelector', { nodeId: doc.root.nodeId, selector });
         await call('DOM.setFileInputFiles', { nodeId, files }); await delay(100);
