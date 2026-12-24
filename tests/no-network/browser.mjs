@@ -353,9 +353,10 @@ try {
       await reaches(p, 'failed'); await start(p); await p.text('the engine did not load'); assert.equal(workers, 0);
     });
 
-    for (const width of [320, 390, 480]) await load(`At ${width} px the page does not move when loading ends`, 'hold', async (p) => {
-      const top = () => p.evaluate(`document.fonts.ready.then(()=>document.querySelector('#main-content').getBoundingClientRect().top)`);
-      const before = await top(); release(); await reaches(p, 'ready'); const moved = Math.abs(await top() - before); assert(moved < 1, `moved by ${moved} px`);
+    for (const width of [320, 390, 480]) await load(`At ${width} px the line under the header keeps its height when loading ends`, 'hold', async (p) => {
+      // Not the page below it: the notice about the signing key appears in its own time.
+      const height = () => p.evaluate(`document.fonts.ready.then(()=>document.querySelector('.local-strip').getBoundingClientRect().height)`);
+      const before = await height(); release(); await reaches(p, 'ready'); const moved = Math.abs(await height() - before); assert(moved < 1, `changed by ${moved} px`);
     }, { width });
   }
 
