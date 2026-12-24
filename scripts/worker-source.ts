@@ -1,6 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import ts from "typescript";
+
+/** `await (x)` outside a function would still parse as a call to something named await, so it is looked for here. */
+function waitsAtTopLevel(node: ts.Node): boolean {
+  if (ts.isAwaitExpression(node)) return true;
+  return !ts.isFunctionLike(node) && !!ts.forEachChild(node, waitsAtTopLevel);
+}
 
 /**
  * Joins src/workers/*.worker.ts, the modules they import and the engine loader into one script.
@@ -16,7 +23,9 @@ export function workerSource(root: string, testCollector: boolean): string {
     const name = nameOf(file);
     if (modules.has(name)) return;
     modules.set(name, ""); // Marks it as seen, so an import cycle ends here.
-    const { outputText } = ts.transpileModule(fs.readFileSync(file, "utf8"), {
+    const text = fs.readFileSync(file, "utf8");
+    if (waitsAtTopLevel(ts.createSourceFile(file, text, ts.ScriptTarget.ES2022))) throw new Error(`${name} uses await outside a function, which a joined worker cannot do.`);
+    const { outputText } = ts.transpileModule(text, {
       fileName: file,
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, removeComments: true, allowJs: true },
     });
@@ -30,6 +39,10 @@ export function workerSource(root: string, testCollector: boolean): string {
       add(found);
       return `require(${JSON.stringify(nameOf(found))})`;
     });
+    if (/\brequire\((?!")/.test(code)) throw new Error(`${name} imports a name worked out while it runs, which a joined worker cannot do.`);
+    // Parsed here, not run: otherwise a mistake would show only when someone starts a job.
+    try { new vm.Script(`"use strict";({f(exports, require) {\n${code}}})`, { filename: name }); }
+    catch (cause) { throw new Error(`${name} cannot be joined into the worker script: ${(cause as Error).message}`, { cause }); }
     modules.set(name, code);
   };
   const workers = path.join(root, "src/workers");

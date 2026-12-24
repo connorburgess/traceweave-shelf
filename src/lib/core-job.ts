@@ -5,6 +5,8 @@ export interface CoreWorker {
   postMessage(input: unknown): void;
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
+  /** Called with a line to show when the job cannot start yet. Not a message, so it cannot be taken for a result. */
+  onwaiting?: ((status: string) => void) | null;
 }
 interface Callbacks<T> {
   phase: (phase: string) => void; result: (result: T) => void; error: (error: string) => void;
@@ -75,6 +77,7 @@ export class CoreJobLease {
         if (data.phase) callbacks.phase(data.phase);
       };
       session.worker.onerror=()=>{if(close()){valid=false;callbacks.error("Worker or engine assets failed; no output available. Check asset availability before retrying.");}};
+      session.worker.onwaiting=status=>{if(current())callbacks.phase(status);};
       session.worker.postMessage({...input,coreOperationId:id,coreObserve:observation.enabled});
     } catch(error) { if(close()){valid=false;callbacks.error(error instanceof Error ? error.message : "Core job failed to start.");} }
     return handle;

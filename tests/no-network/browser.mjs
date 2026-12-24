@@ -6,6 +6,7 @@
  * Serves the static export in out/ (or SHELF_RENDER_ROOT). Files are made up and the only key is the public test key.
  *
  * NETWORK_LIST=1 leaves the network on and only prints the requests by action (used for the before list).
+ * NETWORK_ONLY=<words> runs, of the cases before the page has loaded, only those with these words in their name.
  * Not checked here: other browsers, physical devices. This is not a WEB.6 measurement.
  */
 import fs from 'node:fs';
@@ -23,7 +24,7 @@ import { readDownload } from '../support/wait-for-download.mjs';
 const load = createRequire(import.meta.url);
 const root = process.cwd();
 const outDir = path.resolve(process.env.SHELF_RENDER_ROOT || path.join(root, 'out'));
-const listOnly = process.env.NETWORK_LIST === '1';
+const listOnly = process.env.NETWORK_LIST === '1', only = process.env.NETWORK_ONLY ?? '';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-no-network-'));
 const inTmp = (name) => path.join(tmp, name);
 const write = (name, data) => { fs.writeFileSync(inTmp(name), data); return inTmp(name); };
@@ -44,10 +45,11 @@ const crypt = load(write('crypto.cjs', ts.transpileModule(fs.readFileSync(path.j
 const { bundle } = await crypt.createSignedRegistrationBundle({ subjectName: 'note.txt', artifactBytes: new Uint8Array(artifact), contentKind: 'text', key: testKey });
 const record = write('note.bundle.json', JSON.stringify(bundle)), original = write('note.txt', artifact);
 
-let action = 'page load', online = true, engine = 'serve';
+let action = 'page load', online = true, engine = 'serve', picture = 'serve', font = 'serve';
 const seen = []; // {action, via, url}
-const heldEngine = [];
-const wasmFile = path.join(outDir, 'wasm/tw_wasm.wasm');
+const held = []; // {res, body}: requests left without an answer, or with half of one
+// A valid module that asks for an import ("a"."b", a function). The engine never does.
+const importingModule = Buffer.from('0061736d01000000010401600000020701016101620000', 'hex');
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const route = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
@@ -57,9 +59,15 @@ const server = http.createServer((req, res) => {
   const file = path.resolve(outDir, '.' + (route === '/' ? '/index.html' : route));
   if (!file.startsWith(outDir + path.sep) || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
   if (route === '/wasm/tw_wasm.wasm') {
-    if (engine === 'hold') { heldEngine.push(res); return; }
+    const body = fs.readFileSync(file);
+    if (engine === 'hold') { held.push({ res, body }); return; }
+    if (engine === 'half') { res.writeHead(200, { 'Content-Type': 'application/wasm', 'Content-Length': body.length }); res.write(body.subarray(0, body.length >> 1)); held.push({ res, body: body.subarray(body.length >> 1) }); return; }
     if (engine === 'fail') { res.writeHead(503).end(); return; }
+    if (engine === 'error with a good body') { res.writeHead(503, { 'Content-Type': 'application/wasm' }).end(body); return; }
+    if (engine === 'asks for an import') { res.writeHead(200, { 'Content-Type': 'application/wasm' }).end(importingModule); return; }
   }
+  if (route === '/card-art/specimen-audio.jpg' && picture !== 'serve') { if (picture === 'hold') held.push({ res, body: fs.readFileSync(file) }); else res.writeHead(503).end(); return; }
+  if (/ibm-plex-sans-latin-400.*woff2$/.test(route) && font === 'hold') { held.push({ res, body: fs.readFileSync(file) }); return; }
   // The same freshness headers the live site sends.
   res.setHeader('Cache-Control', route.startsWith('/_next/static/') ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate');
   res.setHeader('Content-Type', types[path.extname(file)] ?? 'application/octet-stream');
@@ -98,7 +106,7 @@ try {
   };
   await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
   /** Opens the site in its own browser context: no cache, storage or earlier page to help it. */
-  const openPage = async () => {
+  const openPage = async ({ hash = '', init = '', width = 1280, complete = true } = {}) => {
     const { browserContextId } = await send('Target.createBrowserContext');
     await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true, browserContextId });
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -114,11 +122,11 @@ try {
       throw Error('Timed out: ' + expression + '; the page says: ' + await evaluate(`Array.from(document.querySelectorAll('[role="alert"],[role="tabpanel"]:not([hidden]) [role="status"]')).map(e=>e.textContent).join(' | ')`));
     };
     await call('Page.enable'); await call('Runtime.enable'); await call('Network.enable'); await call('Target.setAutoAttach', autoAttach); await call('Page.bringToFront');
-    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     // The public test key only; the page may not make a new one.
-    await call('Page.addScriptToEvaluateOnNewDocument', { source: `if(location.origin===${JSON.stringify(origin)}){crypto.subtle.generateKey=()=>{throw Error('TEST: new key generation forbidden')};localStorage.setItem('tw_shelf_keys_v1',${JSON.stringify(JSON.stringify([testKey]))});}` });
-    await call('Page.navigate', { url: origin });
-    await wait(`document.readyState==='complete'&&document.querySelectorAll('[role="tab"]').length>0`);
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: `if(location.origin===${JSON.stringify(origin)}){crypto.subtle.generateKey=()=>{throw Error('TEST: new key generation forbidden')};localStorage.setItem('tw_shelf_keys_v1',${JSON.stringify(JSON.stringify([testKey]))});${init}}` });
+    await call('Page.navigate', { url: origin + '/' + hash });
+    await wait(`${complete ? `document.readyState==='complete'&&` : ''}document.querySelectorAll('[role="tab"]').length>0`);
     const PANEL = `document.querySelector('[role="tabpanel"]:not([hidden])')`;
     const button = (label) => `Array.from(document.querySelectorAll('[role="tabpanel"]:not([hidden]) button,[role="dialog"] button,.local-strip button')).find(b=>b.textContent.trim()===${JSON.stringify(label)}&&!b.hidden)`;
     return {
@@ -138,6 +146,7 @@ try {
   };
   const requestsOf = (name) => [...new Set(seen.filter((r) => r.action === name).map((r) => r.url))];
   const step = async (name, fn) => {
+    if (only) return;
     action = name;
     try {
       await fn(); await delay(250);
@@ -213,19 +222,24 @@ try {
     await page.click('Sign & save to Shelf'); await page.text('Saved to your Shelf'); await page.click('View on Shelf'); await page.wait(`!!document.querySelector('.specimen-img')`);
   });
   await page.close();
-  if (!workers) failures.push('No job ran in a worker');
+  if (!workers && !only) failures.push('No job ran in a worker');
 
   if (!listOnly && !saysLoaded) failures.push('The page never says it has loaded, so what happens before that cannot be checked');
   else if (!listOnly) {
     // ---- Before the page has loaded: waiting, cancelling, failing, trying again ----
-    const load = async (name, mode, fn) => {
-      action = name; online = true; engine = mode; workers = 0;
-      const early = await openPage();
-      try { await fn(early); passed.push(name); } catch (error) { failures.push(`${name}: ${error.message.split('\n').filter(Boolean).slice(0, 12).join(' ')}`); }
-      engine = 'serve'; for (const res of heldEngine.splice(0)) if (!res.destroyed) res.destroy();
-      await early.close();
+    const load = async (name, mode, fn, { picture: pictureMode = 'serve', font: fontMode = 'serve', ...options } = {}) => {
+      if (!name.includes(only)) return;
+      action = name; online = true; engine = mode; picture = pictureMode; font = fontMode; workers = 0;
+      let early;
+      try { early = await openPage(options); await fn(early); passed.push(name); } catch (error) { failures.push(`${name}: ${error.message.split('\n').filter(Boolean).slice(0, 12).join(' ')}`); }
+      recover(); for (const { res } of held.splice(0)) res.destroy();
+      await early?.close();
     };
-    const release = () => { engine = 'serve'; for (const res of heldEngine.splice(0)) res.end(fs.readFileSync(wasmFile)); };
+    /** The connection works again for new requests. Those already held stay dead. */
+    const recover = () => { engine = picture = font = 'serve'; };
+    /** The held requests get their answer after all. */
+    const release = () => { recover(); for (const { res, body } of held.splice(0)) res.end(body); };
+    const reaches = (p, state) => p.wait(`document.querySelector('[data-page-load]').dataset.pageLoad===${JSON.stringify(state)}`);
     const start = async (p) => { await p.open('compare'); await p.click('Try a sample'); await p.click('Run offline comparison'); };
     const finished = (p) => p.wait(`!!${p.PANEL}.querySelector('#cmp-highlight-mode')`);
     const engineRequests = () => seen.filter((r) => r.action === action && r.via === 'server' && r.url === '/wasm/tw_wasm.wasm').length;
@@ -266,6 +280,82 @@ try {
       for (let i = 0; i < 100 && !target('Target.detachedFromTarget').some((e) => e.params.sessionId === id); i++) await delay(50);
       assert(target('Target.detachedFromTarget').some((e) => e.params.sessionId === id), 'the worker is gone, and its engine memory with it');
     });
+
+    // ---- Every flow, in a tab opened directly while the engine is on its way ----
+    const files = async (p, chosen) => { for (const [selector, file] of chosen) await p.select(selector, [file]); };
+    const flows = [
+      { name: 'Compare text', hash: '#compare', prepare: (p) => p.click('Try a sample'), start: (p) => p.click('Run offline comparison'), cancel: 'Cancel comparison', done: finished },
+      // This tab starts by itself. A cancelled comparison starts again with the example.
+      { name: 'How matching works', hash: '#how-matching-works', start: () => {}, again: (p) => p.click('Retry / reset recipe'), cancel: 'Cancel live comparison', done: (p) => p.text('native body digest reproduced') },
+      { name: 'How matching works, named operation', hash: '#how-matching-works', prepare: (p) => p.click('Cancel live comparison'), start: (p) => p.click('Reformat current input'), cancel: 'Cancel live comparison', done: async (p) => { await p.text('reformat applied'); await p.text('Live browser result updated.'); } },
+      { name: 'Fingerprint', hash: '#fingerprint', prepare: (p) => files(p, [['#fingerprint-files', referenceSource]]), start: (p) => p.click('Fingerprint files'), cancel: 'Cancel fingerprinting', done: (p) => p.text('Catalogue ready') },
+      { name: 'Catalogue comparison', hash: '#catalogue-comparison', prepare: (p) => files(p, [['#catalogue-reference', reference], ['#catalogue-candidate', candidate]]), start: (p) => p.click('Compare catalogue inputs'), cancel: 'Cancel catalogue comparison', done: (p) => p.text('Report ready.') },
+      { name: 'Replay report', hash: '#replay-report', prepare: (p) => files(p, [['#replay-loaded', body], ['#replay-config', comparisonConfig], ['#replay-reference', reference], ['#replay-candidate', candidate]]), start: (p) => p.click('Replay comparison'), cancel: 'Cancel replay', done: (p) => p.text('Reproduced: these files give exactly the same report') },
+      { name: 'Verify registration', hash: '#verify', prepare: (p) => files(p, [['#panel-verify input[accept=".json,application/json"]', record], ['#panel-verify input[type="file"]:not([accept])', original]]), start: (p) => p.click('Verify record'), cancel: 'Cancel verification', done: (p) => p.text('Exact bytes match') },
+      { name: 'Register', hash: '#register', prepare: async (p) => { await files(p, [['#panel-register input[type=file]', original]]); await p.wait(`document.querySelector('#reg-subject').value==='note.txt'`); }, start: (p) => p.click('Sign & save to Shelf'), done: (p) => p.text('Saved to your Shelf') },
+      { name: 'Sample cards', hash: '#shelf', start: (p) => p.evaluate(`Array.from(${p.PANEL}.querySelectorAll('button')).find(b=>b.textContent.trim()==='explore sample cards').click()`), done: (p) => p.wait(`document.querySelectorAll('.specimen-img').length>=4`) },
+    ];
+    for (const flow of flows) {
+      await load(`${flow.name}: opened directly, started while the engine is loading, completes`, 'hold', async (p) => {
+        let said = false;
+        await flow.prepare?.(p); await flow.start(p); if (flow.cancel) for (let i = 0; i < 40 && !said; i++) { said = await p.evaluate(`${p.PANEL}.innerText.includes('Waiting for the engine to load')`); await delay(50); } else await delay(300);
+        release(); await flow.done(p); await reaches(p, 'ready');
+        if (flow.cancel) assert(said, 'the job says it is waiting');
+      }, { hash: flow.hash });
+      // Register and the sample cards have no Cancel; the time limit is their way out (below).
+      if (flow.cancel) await load(`${flow.name}: cancelled while the engine request has stalled, starting again recovers`, 'hold', async (p) => {
+        await flow.prepare?.(p); await flow.start(p); await p.text('Waiting for the engine to load'); await p.click(flow.cancel);
+        await p.wait(`${p.PANEL}.innerText.includes('Cancelled.')`); recover();
+        await delay(200); assert.equal(workers, 0, 'the cancelled job started no worker');
+        await (flow.again ?? flow.start)(p); await flow.done(p); await reaches(p, 'ready');
+        // An applied operation is followed by a comparison of its result.
+        assert.equal(workers, flow.name.endsWith('operation') ? 2 : 1, 'only the second job ran');
+      }, { hash: flow.hash });
+    }
+
+    // ---- Files that never arrive. The page's own waits of ten seconds and more run sixty times as fast. ----
+    const quick = { init: `{const real=window.setTimeout;window.setTimeout=(fn,ms,...rest)=>real(fn,ms>=10000?ms/60:ms,...rest);}` };
+    for (const [mode, what] of [['hold', 'no answer'], ['half', 'half the file']]) await load(`The engine request stalls (${what}): the waiting job ends with the reason and Try again repairs it`, mode, async (p) => {
+      await start(p); await p.text('the engine did not load'); await reaches(p, 'failed');
+      recover(); await p.click('Try again'); await reaches(p, 'ready');
+      online = false; await p.click('Run offline comparison'); await finished(p);
+    }, quick);
+    await load('The engine request stalls while registering: the form keeps its file and signing again works', 'hold', async (p) => {
+      const register = flows.find((flow) => flow.name === 'Register');
+      await register.prepare(p); await register.start(p); await p.text('the engine did not load');
+      recover(); await register.start(p); await register.done(p); await reaches(p, 'ready');
+    }, { ...quick, hash: '#register' });
+    const pictureLine = 'Some card pictures did not load. Everything else works.';
+    for (const [mode, what] of [['fail', 'fails'], ['hold', 'never arrives']]) await load(`One card picture ${what}: the page says so, jobs work, and Try again repairs it`, 'serve', async (p) => {
+      await start(p); await finished(p); await p.open('testing'); await p.text('native body digest reproduced');
+      await p.wait(`document.querySelector('[data-page-load]').innerText.includes(${JSON.stringify(pictureLine)})`);
+      recover(); await p.click('Try again'); await reaches(p, 'ready');
+      online = false; await p.open('shelf'); await p.wait(`Array.from(${p.PANEL}.querySelectorAll('img')).every(i=>i.naturalWidth>0)&&${p.PANEL}.querySelectorAll('img[src^="/card-art/"]').length===4`);
+    }, { ...quick, picture: mode, complete: false });
+    await load('A stalled card picture on screen: Try again asks for it anew and shows it', 'serve', async (p) => {
+      await reaches(p, 'pictures-missing'); recover(); await p.click('Try again'); await reaches(p, 'ready');
+      online = false; await p.wait(`Array.from(${p.PANEL}.querySelectorAll('img')).every(i=>i.naturalWidth>0)&&${p.PANEL}.querySelectorAll('img[src^="/card-art/"]').length===4`);
+    }, { ...quick, picture: 'hold', complete: false });
+    await load('While only a picture is missing, the page is not "loaded" and a job does not say it waits for the engine', 'serve', async (p) => {
+      for (let i = 0; i < 100 && !held.length; i++) await delay(50);
+      assert(held.length, 'the picture was asked for'); await delay(500); assert.equal(await p.state(), 'loading');
+      await p.evaluate(`window.__said='';new MutationObserver(()=>{window.__said+=document.querySelector('main').textContent}).observe(document.querySelector('main'),{subtree:true,childList:true,characterData:true})`);
+      await start(p); await finished(p); assert.equal(await p.evaluate(`window.__said.includes('Waiting for the engine')`), false);
+      release(); await reaches(p, 'ready');
+    }, { picture: 'hold', complete: false });
+    await load('A font that never arrives holds back neither the engine nor "loaded" for good', 'serve', async (p) => {
+      await reaches(p, 'ready'); online = false; await start(p); await finished(p);
+    }, { ...quick, font: 'hold', complete: false });
+
+    // ---- The checks on the engine, at load ----
+    for (const [mode, what] of [['error with a good body', 'An error answer is refused, even with a good engine in it'], ['asks for an import', 'An engine that asks for an import is refused at load']]) await load(what, mode, async (p) => {
+      await reaches(p, 'failed'); await start(p); await p.text('the engine did not load'); assert.equal(workers, 0);
+    });
+
+    for (const width of [320, 390, 480]) await load(`At ${width} px the page does not move when loading ends`, 'hold', async (p) => {
+      const top = () => p.evaluate(`document.fonts.ready.then(()=>document.querySelector('#main-content').getBoundingClientRect().top)`);
+      const before = await top(); release(); await reaches(p, 'ready'); const moved = Math.abs(await top() - before); assert(moved < 1, `moved by ${moved} px`);
+    }, { width });
   }
 
   const unexpected = events.filter((e) => e.method === 'Runtime.exceptionThrown');

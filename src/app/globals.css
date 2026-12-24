@@ -578,6 +578,14 @@ li a {
   flex-wrap: wrap;
 }
 
+/* On a phone the "Loaded" line takes two lines. Keep that room from the start, so the page does not move. */
+@media (max-width: 480px) {
+  .local-strip-inner > [data-page-load] {
+    flex-basis: 100%;
+    min-height: 2lh;
+  }
+}
+
 /* Main workspace */
 .main-content {
   flex: 1;

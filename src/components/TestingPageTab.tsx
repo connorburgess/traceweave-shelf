@@ -54,7 +54,7 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
       if(!active||epoch.current!==ticket)return;
       if(a.length>TEST_SOURCE_LIMIT||b.length>TEST_SOURCE_LIMIT){markPending(false);setError("Each editor is limited to 65,536 UTF-8 bytes. Shorten the input.");setStatus("Input refused before worker creation.");return;}
       try{
-        const worker=engineWorker("testing-page");owned=worker;job.current=worker;setStatus("Computing live browser result…");
+        const worker=engineWorker("testing-page");owned=worker;job.current=worker;setStatus("Computing live browser result…");worker.onwaiting=setStatus;
         worker.onmessage=({data}:MessageEvent<{result?:TestingResult;error?:string}>)=>{
           if(!active||epoch.current!==ticket||job.current!==worker)return;
           markPending(false);
@@ -97,7 +97,7 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
       if(kind==="embed"&&!captured)throw new Error("Copy a fragment first; embedding consumes that visible snapshot.");
       markPending(true);
       const input=kind==="embed"?captured!.text:operationSide==="sample"?sample:copy;
-      const worker=engineWorker("testing-page");job.current=worker;setStatus("Applying named operation in worker…");
+      const worker=engineWorker("testing-page");job.current=worker;setStatus("Applying named operation in worker…");worker.onwaiting=setStatus;
       const fail=(message:string)=>{markPending(false);worker.terminate();job.current=null;setError(message);setOperationNote("");setStatus("Named operation refused; editor bytes unchanged and old result cleared.");};
       worker.onmessage=({data}:MessageEvent<{operationOutput?:string;error?:string}>)=>{
         if(!alive.current||epoch.current!==ticket||job.current!==worker)return;
