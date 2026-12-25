@@ -378,7 +378,7 @@ try {
       assert(await p.evaluate('window.__clicks>0'), 'the button was clicked'); await addedCards(p);
     }, { init: `${seeded}{window.__clicks=0;const c=new MessageChannel(),end=performance.now()+5000;c.port1.onmessage=()=>{const b=${samplesButton};if(b&&Object.keys(b).some(k=>k.startsWith('__reactProps'))){b.click();window.__clicks++;}if((b||!window.__clicks)&&performance.now()<end)c.port2.postMessage(0);};c.port2.postMessage(0);}` });
     await load('Stored data: the sample cards wait until it is read', 'serve', async (p) => {
-      assert.equal(await p.evaluate(`typeof window.__read`), 'function', 'reading is held');
+      await p.wait(`typeof window.__read==='function'`); // The page starts to read a moment after it takes clicks; from then on reading is held.
       await p.evaluate(`${samplesButton}.click()`); await reaches(p, 'ready'); await delay(500);
       await untouched(p); assert.equal(await p.evaluate(`${samplesButton}.disabled`), true);
       await p.evaluate('window.__read()'); await p.wait(`document.querySelectorAll('[data-card-id]').length===2`);
