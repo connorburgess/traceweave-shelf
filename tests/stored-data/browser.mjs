@@ -109,9 +109,9 @@ test('Two tabs: sample cards loaded in one keep the card registered in the other
 test('Two tabs: a storm of saves at once loses none', { ...usual, [CARDS]: json(Array.from({ length: 24 }, (_, n) => madeUpCard(n, K1, { sampleArtifactText: 'x'.repeat(20_000) }))) }, async ({ tab, stored }) => {
   const a = await tab(DEAF), b = await tab(DEAF);
   // Cards this large take a moment to reach the other tab, longer than the lock takes.
-  await Promise.all([a, b].map((page, half) => page.evaluate(`(async()=>{for(let n=${half};n<22;n+=2){const card=document.querySelector('[data-card-id="made-up-'+n+'"]');if(!card)throw Error('no card '+n);
-    card.querySelector('[aria-haspopup="menu"]').click();while(!document.querySelector('[role="menuitem"]'))await new Promise(r=>setTimeout(r,2));
-    Array.from(document.querySelectorAll('[role="menuitem"]')).find(b=>b.textContent==='Remove from Shelf').click();while(card.isConnected)await new Promise(r=>setTimeout(r,2));}})()`)));
+  await Promise.all([a, b].map((page, half) => page.evaluate(`(async()=>{const until=async(met)=>{for(const end=Date.now()+20000;!met();){if(Date.now()>end)throw Error('waited too long');await new Promise(r=>setTimeout(r,2));}};for(let n=${half};n<22;n+=2){const card=document.querySelector('[data-card-id="made-up-'+n+'"]');if(!card)throw Error('no card '+n);
+    card.querySelector('[aria-haspopup="menu"]').click();await until(()=>document.querySelector('[role="menuitem"]'));
+    Array.from(document.querySelectorAll('[role="menuitem"]')).find(b=>b.textContent==='Remove from Shelf').click();await until(()=>!card.isConnected);}})()`)));
   assert.deepEqual(parse(await stored(), CARDS).map((c) => c.id), ['made-up-22', 'made-up-23']);
 });
 test('Two tabs: one shows what the other saved, without a reload', usual, async ({ tab }) => {
@@ -160,6 +160,8 @@ test('Two tabs: remove and Undo while the other tab saves', usual, async ({ tab,
 test('Two tabs: Undo does not bring back a card whose key an import removed', usual, async ({ tab, stored }) => {
   const a = await tab(DEAF); await a.remove('made-up-1');
   const b = await tab(DEAF); await b.importFile(backup([K3], [])); await b.click('Replace Shelf data'); await b.says('Restored 0 card(s) and 1 key(s).'); const now = await stored();
+  // On a phone the message is far below the top of the page.
+  await a.phone(); await a.evaluate('scrollTo(0,0)');
   await a.click('Undo'); await a.says('The card was not put back. The key that signed it is no longer in this browser.');
   assert.equal(await a.evaluate(`(()=>{const r=document.querySelector('#panel-shelf .field-error').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()`), true, 'the message is on screen'); assert.deepEqual(await stored(), now);
   assert.equal(await a.evaluate(`!!${a.button('Download record')}`), true, 'its record can still be downloaded'); await a.shot('undo-refused');
@@ -344,6 +346,21 @@ test('A few bad entries cost neither the page nor the others, and stay stored', 
   await a.click('Rotate key'); await a.click('Switch signing keys'); await a.says('New signing key saved.'); assert.deepEqual(parse(await stored(), KEYS).slice(1), [null, { ...K1, status: 'retired' }, K2]);
   await a.importFile(json(file)); await a.says('So will the stored data that Shelf cannot read.');
 });
+test('Bad entries stay stored when sample cards come and go', { ...usual, [CARDS]: json([C1, null, 7, C2]) }, async ({ tab, stored }) => {
+  const a = await tab(), before = await stored();
+  await a.click('Load sample cards'); await a.wait(`document.querySelectorAll('[data-card-id^="sample-"]').length===4`); assert.equal(json(parse(await stored(), CARDS).slice(0, 4)), before[CARDS]);
+  await a.click('Clear sample cards'); await a.wait(`!document.querySelector('[data-card-id^="sample-"]')`); assert.equal((await stored())[CARDS], before[CARDS]);
+});
+test('Bad key entries stay stored when the first usable key is made', { [KEYS]: json([null, { label: 'half a key' }]) }, async ({ tab, stored }) => {
+  const a = await tab(); await a.register('first'); const now = await stored(), [fresh, ...rest] = parse(now, KEYS);
+  assert.deepEqual(rest, [null, { label: 'half a key' }]); assert.equal(parse(now, CARDS)[0].keySha256, fresh.keySha256);
+});
+test('Bad trusted entries stay stored when a trusted key is added or removed', { ...usual, [TRUSTED]: json(['b'.repeat(64), 7, null]) }, async ({ tab, stored }) => {
+  const a = await tab(), trusted = async () => parse(await stored(), TRUSTED); await a.drawer();
+  await a.evaluate(`(()=>{const e=document.querySelector('#trusted-key-sha');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'${'c'.repeat(64)}');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await a.click('Add'); await a.wait(`!!document.querySelector('[aria-label="Remove trusted key cccccccccccc"]')`); assert.deepEqual(await trusted(), ['b'.repeat(64), 7, null, 'c'.repeat(64)]);
+  await a.evaluate(`document.querySelector('[aria-label="Remove trusted key bbbbbbbbbbbb"]').click()`); await a.wait(`!document.querySelector('[aria-label="Remove trusted key bbbbbbbbbbbb"]')`); assert.deepEqual(await trusted(), [7, null, 'c'.repeat(64)]);
+});
 test('One bad entry is named in the singular', { ...usual, [CARDS]: json([null, C1]) }, async ({ tab, downloaded }) => {
   const a = await tab(); await a.says('Shelf cannot read 1 stored entry. It was not deleted, and everything else works.'); assert.equal(await a.evaluate(`document.querySelectorAll('[data-card-id]').length`), 1);
   // Every key is in a backup, so it counts as one.
@@ -454,6 +471,7 @@ try {
           await page.drawer(); const doc = await call('DOM.getDocument'), { nodeId } = await call('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '[role="dialog"] input[type=file]' });
           await call('DOM.setFileInputFiles', { nodeId, files: [write(text)] }); await wait(`!!document.querySelector('#backup-import-preview')`);
         },
+        phone: () => call('Emulation.setDeviceMetricsOverride', { width: 375, height: 600, deviceScaleFactor: 1, mobile: true }),
         shot: async (file) => {
           if (!evidence) return;
           for (const [size, width, height] of [['desktop', 1280, 900], ['phone', 375, 812]]) {
@@ -490,7 +508,9 @@ try {
         for (let i = 0; i < 100; i++) { const found = events.find((e) => e.method === 'Browser.downloadWillBegin' && pattern.test(e.params.suggestedFilename) && !e.used); if (found && fs.readdirSync(downloads).includes(found.params.suggestedFilename)) { found.used = true; return readDownload(events, downloads, found.params.suggestedFilename); } await delay(50); }
         throw Error(`No download like ${pattern}`);
       };
-      await fn({ tab, stored, downloaded });
+      // A case that hangs fails like any other.
+      let timer; const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Not finished after 2 minutes')), 120_000); });
+      try { await Promise.race([fn({ tab, stored, downloaded }), limit]); } finally { clearTimeout(timer); }
       const thrown = events.filter((e) => e.method === 'Runtime.exceptionThrown' && sessions.includes(e.sessionId)).map((e) => e.params.exceptionDetails.exception?.description ?? e.params.exceptionDetails.text);
       assert.deepEqual(thrown, [], 'errors on the page');
       passed.push(name);
