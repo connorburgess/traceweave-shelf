@@ -61,6 +61,7 @@ const server = http.createServer((req, res) => {
   if (route === '/wasm/tw_wasm.wasm') {
     const body = fs.readFileSync(file);
     if (engine === 'hold') { held.push({ res, body }); return; }
+    if (engine === 'late') { setTimeout(() => { if (!res.destroyed) res.writeHead(200, { 'Content-Type': 'application/wasm' }).end(body); }, 4500); return; }
     if (engine === 'half') { res.writeHead(200, { 'Content-Type': 'application/wasm', 'Content-Length': body.length }); res.write(body.subarray(0, body.length >> 1)); held.push({ res, body: body.subarray(body.length >> 1) }); return; }
     if (engine === 'slow') { // About five seconds, never silent for long.
       const size = Math.ceil(body.length / 12); let sent = 0; res.writeHead(200, { 'Content-Type': 'application/wasm', 'Content-Length': body.length });
@@ -187,6 +188,10 @@ try {
     await page.evaluate(`Array.from(${page.PANEL}.querySelectorAll('button')).find(b=>b.textContent.startsWith('D2 ')).click()`);
     await page.wait(`${page.PANEL}.innerText.includes('native body digest reproduced')&&Array.from(${page.PANEL}.querySelectorAll('h2')).some(h=>h.textContent.startsWith('D2 '))`);
     await page.click('Reformat current input'); await page.text('reformat applied'); await page.text('Live browser result updated.');
+  });
+  await step('How matching works: download the example file list', async () => {
+    events.length = 0; await page.open('testing'); await page.evaluate(`Array.from(${page.PANEL}.querySelectorAll('a[download]')).find(a=>a.textContent==='Download the example file list').click()`);
+    assert.equal(await readDownload(events, downloads, 'provenance.json'), fs.readFileSync(path.join(root, 'public/testing-fixtures/provenance.json'), 'utf8'), 'the list is byte for byte the shipped one');
   });
   await step('Fingerprint', async () => {
     await page.open('fingerprint'); await page.select('#fingerprint-files', [referenceSource]); await page.click('Fingerprint files'); await page.text('Catalogue ready');
@@ -336,6 +341,70 @@ try {
       assert.equal(engineRequests(), 2);
     });
 
+    await load('Compare text: an engine that takes about five seconds to answer still arrives when the job is cancelled and restarted again and again', 'late', async (p) => {
+      await start(p);
+      // The first request is replaced after three silent seconds. The second is allowed six, so it gets its answer.
+      for (let i = 0; i < 40 && await p.state() !== 'ready'; i++) {
+        await p.evaluate(`${p.button('Cancel comparison')}?.click()`); await delay(100);
+        await p.evaluate(`${p.button('Run offline comparison')}?.click()`); await delay(400);
+      }
+      await reaches(p, 'ready'); await finished(p); assert.equal(engineRequests(), 2);
+    });
+
+    // ---- Before the keys and cards kept in this browser are read ----
+    // Made up: two keys, two cards, one more trusted key. Nothing done early may change any of it.
+    const oldKey = { ...testKey, keyid: 'a'.repeat(16), keySha256: 'a'.repeat(64), label: 'MADE-UP RETIRED KEY', status: 'retired' };
+    const madeUpCard = (n) => ({ id: `made-up-${n}`, twRef: `tw1-made-up-${n}`, title: `Made-up work ${n}`, subjectName: 'note.txt', mediaCategory: 'writing', contentKind: 'text', artifactSha256: String(n).repeat(64), artifactBytes: 42, keyid: testKey.keyid, keySha256: testKey.keySha256, registeredAt: '2026-01-01T00:00:00Z', timeStatus: 'signed-only', bundle, renderedText: 'Made up.' });
+    const stored = { tw_shelf_keys_v1: JSON.stringify([testKey, oldKey]), tw_shelf_cards_v1: JSON.stringify([madeUpCard(1), madeUpCard(2)]), tw_shelf_trusted_keys_v1: JSON.stringify(['b'.repeat(64)]), tw_shelf_lookback_days_v1: '45' };
+    // Here a new key can be made, as in a real browser: one that replaces the stored keys is the fault looked for.
+    const seeded = `delete crypto.subtle.generateKey;for(const [k,v] of Object.entries(${JSON.stringify(stored)}))localStorage.setItem(k,v);`;
+    // Holds the callback that reads storage (the one that also reads data-theme) until __read() is called.
+    const holdRead = `{const then=Promise.prototype.then;Promise.prototype.then=function(ok,...rest){if(window.__read||typeof ok!=='function'||!ok.toString().includes('data-theme'))return then.call(this,ok,...rest);let go;const gate=new Promise(r=>{go=r});window.__read=()=>go();return then.call(this,v=>then.call(gate,()=>ok(v)));};}`;
+    /** What is stored now: which of the made-up items are no longer exactly as they were, and the cards added to them. */
+    const storage = async (p) => {
+      const now = await p.evaluate(`Object.fromEntries(${JSON.stringify(Object.keys(stored))}.map(k=>[k,localStorage.getItem(k)]))`);
+      const cards = JSON.parse(now.tw_shelf_cards_v1), added = cards.filter((c) => !c.id.startsWith('made-up-'));
+      now.tw_shelf_cards_v1 = JSON.stringify(cards.filter((c) => !added.includes(c)));
+      return { changed: Object.keys(stored).filter((k) => now[k] !== stored[k]), added };
+    };
+    const untouched = async (p) => assert.deepEqual(await storage(p), { changed: [], added: [] }, 'what was stored has been replaced');
+    /** The cards added since, once everything that was there is found unchanged. */
+    const addedCards = async (p) => { const { changed, added } = await storage(p); assert.deepEqual(changed, [], 'what was stored has been replaced'); return added; };
+    const early = { init: seeded + holdRead };
+    const READING = 'Reading the keys and cards kept in this browser…';
+    const samplesButton = `Array.from(document.querySelectorAll('.landing button')).find(b=>/sample cards/.test(b.textContent))`;
+    await load('Stored data: clicking the sample cards from the first moment the page takes a click replaces nothing', 'serve', async (p) => {
+      await p.wait(`document.querySelectorAll('[data-card-id]').length>=2`); await reaches(p, 'ready'); await delay(500);
+      assert(await p.evaluate('window.__clicks>0'), 'the button was clicked'); await addedCards(p);
+    }, { init: `${seeded}{window.__clicks=0;const c=new MessageChannel(),end=performance.now()+5000;c.port1.onmessage=()=>{const b=${samplesButton};if(b&&Object.keys(b).some(k=>k.startsWith('__reactProps'))){b.click();window.__clicks++;}if((b||!window.__clicks)&&performance.now()<end)c.port2.postMessage(0);};c.port2.postMessage(0);}` });
+    await load('Stored data: the sample cards wait until it is read', 'serve', async (p) => {
+      assert.equal(await p.evaluate(`typeof window.__read`), 'function', 'reading is held');
+      await p.evaluate(`${samplesButton}.click()`); await reaches(p, 'ready'); await delay(500);
+      await untouched(p); assert.equal(await p.evaluate(`${samplesButton}.disabled`), true);
+      await p.evaluate('window.__read()'); await p.wait(`document.querySelectorAll('[data-card-id]').length===2`);
+      await p.click('Load sample cards'); await p.wait(`document.querySelectorAll('[data-card-id]').length===6`);
+      const added = await addedCards(p); assert.equal(added.length, 4); assert(added.every((c) => c.isSample && c.keyid === testKey.keyid), 'signed with the stored key');
+    }, early);
+    await load('Stored data: Register and Verify wait until it is read', 'serve', async (p) => {
+      const file = '#panel-register input[type=file]';
+      await p.open('register'); await delay(100);
+      if (await p.evaluate(`!!document.querySelector('${file}')`)) { await p.select(file, [original]); await p.wait(`document.querySelector('#reg-subject').value==='note.txt'`); await p.click('Sign & save to Shelf'); await p.text('Saved to your Shelf'); }
+      await untouched(p); await p.text(READING);
+      await p.open('verify'); await p.text(READING);
+      await p.evaluate('window.__read()'); await p.wait(`!!document.querySelector('#panel-verify input[type=file]')`); await p.open('register');
+      await p.select(file, [original]); await p.wait(`document.querySelector('#reg-subject').value==='note.txt'`); await p.click('Sign & save to Shelf'); await p.text('Saved to your Shelf');
+      const added = await addedCards(p); assert.equal(added.length, 1); assert.equal(added[0].keyid, testKey.keyid);
+    }, early);
+    await load('Stored data: Keys & Backup opens once it is read', 'serve', async (p) => {
+      const opener = `document.querySelector('.header-actions button[aria-haspopup="dialog"]')`, dialog = `document.querySelector('[role="dialog"]')`;
+      await p.evaluate(`${opener}.focus();${opener}.click()`); await delay(100);
+      if (await p.evaluate(`!!${dialog}`)) { await p.click('Generate key'); await p.wait(`${dialog}.innerText.includes('New signing key saved')`); }
+      await untouched(p); assert.equal(await p.evaluate(`!!${dialog}`), false);
+      await p.evaluate('window.__read()'); await p.wait(`!!${dialog}`); assert.equal(await p.evaluate(`${dialog}.innerText.toLowerCase().includes('your signing keys (2)')`), true);
+      await p.evaluate(`${dialog}.querySelector('[aria-label="Close drawer"]').click()`); assert.equal(await p.evaluate(`document.activeElement===${opener}`), true, 'focus goes back to the button');
+      await untouched(p);
+    }, early);
+
     // ---- Files that never arrive. The page's own waits of ten seconds and more run sixty times as fast. ----
     const quick = { init: `{const real=window.setTimeout;window.setTimeout=(fn,ms,...rest)=>real(fn,ms>=10000?ms/60:ms,...rest);}` };
     for (const [mode, what] of [['hold', 'no answer'], ['half', 'half the file']]) await load(`The engine request stalls (${what}): the waiting job ends with the reason and Try again repairs it`, mode, async (p) => {
@@ -380,15 +449,25 @@ try {
       const height = () => p.evaluate(`document.fonts.ready.then(()=>document.querySelector('.local-strip').getBoundingClientRect().height)`);
       const before = await height(); release(); await reaches(p, 'ready'); const moved = Math.abs(await height() - before); assert(moved < 1, `changed by ${moved} px`);
     }, { width });
-    await load('At every width from 320 to 1400 px the line under the header keeps its height when loading ends', 'hold', async (p) => {
-      const heights = async () => {
-        const found = {}; await p.evaluate(`document.fonts.ready.then(()=>true)`);
-        for (let width = 320; width <= 1400; width += 20) { await p.call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); found[width] = await p.evaluate(`document.querySelector('.local-strip').getBoundingClientRect().height`); }
-        return found;
-      };
-      const before = await heights(); release(); await reaches(p, 'ready'); const after = await heights();
-      assert.equal(Object.keys(before).filter((width) => Math.abs(after[width] - before[width]) >= 1).join(' '), '', 'widths at which it moved');
-    });
+    for (const [ends, message, options] of [['ready', 'Loaded'], ['failed', 'The engine did not load'], ['pictures-missing', 'Some card pictures did not load', { picture: 'hold', complete: false }]])
+      await load(`At every width from 320 to 1400 px the line under the header keeps its height when loading ends (${ends})`, options ? 'serve' : 'hold', async (p) => {
+        const measure = async () => {
+          const found = {}; await p.evaluate(`document.fonts.ready.then(()=>true)`);
+          for (let width = 320; width <= 1400; width += 20) {
+            await p.call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+            // `tap` is the height of Try again that takes a tap: from its top edge to its bottom edge, not covered by anything.
+            found[width] = await p.evaluate(`(()=>{const b=${p.button('Try again')},r=b?.getBoundingClientRect(),on=(y)=>document.elementFromPoint(r.x+r.width/2,y)===b;return {height:document.querySelector('.local-strip').getBoundingClientRect().height,tap:r&&on(r.top+1)&&on(r.bottom-1)?r.height:0};})()`);
+          }
+          return found;
+        };
+        const before = await measure();
+        if (ends === 'ready') release();
+        else { if (options) picture = 'fail'; for (const { res } of held.splice(0)) res.writeHead(503).end(); }
+        await reaches(p, ends); assert((await p.evaluate(`document.querySelector('[data-page-load]').innerText`)).startsWith(message));
+        const after = await measure(), moved = Object.keys(before).filter((width) => Math.abs(after[width].height - before[width].height) >= 1);
+        assert.equal(moved.map((width) => `${width}: ${after[width].height - before[width].height}`).join(', '), '', 'widths at which it moved');
+        if (ends !== 'ready') assert.equal(Object.keys(after).filter((width) => after[width].tap < 28).join(' '), '', 'widths at which Try again is too small to tap');
+      }, options);
   }
 
   const unexpected = events.filter((e) => e.method === 'Runtime.exceptionThrown');

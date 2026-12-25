@@ -27,6 +27,9 @@ try {
  test('admission','F integratedL+1',()=>assert.throws(()=>fp.admitSources(list.map((v,i)=>i===7?{...v,size:v.size+1}:v),'go-tokens'),/Combined/));
  for(const value of [-1,NaN,Infinity,1.1,limits.SOURCE_LIMIT+1])test('admission','invalidsource',()=>assert.throws(()=>fp.admitSources([f('a.go',value)],'go-tokens')));
  for(const name of ['A.go','a b.go','a'.repeat(62)+'.go','é.go'])test('admission','invalidID',()=>assert.throws(()=>fp.admitSources([f(name,0)],'go-tokens'),/Rename/));
+ // A name that needs changing does not hide that the file is also too large.
+ test('admission','bad name and too large',()=>{const files=[f('Bad Name.go',limits.SOURCE_LIMIT+1),f('a.go',1)],line='Too large (the limit is 1,048,576 bytes per file): Bad Name.go.';
+  assert.deepEqual(fp.repeatedOrTooLarge(files),[line]);assert.throws(()=>fp.admitSources(files,'go-tokens'),e=>e instanceof fp.SourceNameError&&e.others===line);});
  test('admission','twofullcataloguesdominated',()=>assert.throws(()=>cc.admitComparison({...validC,reference:f('r',limits.CATALOGUE_LIMIT),candidate:f('c',limits.CATALOGUE_LIMIT)}),/Combined/));
  for(const field of ['reference','candidate']) {
   test('admission','catalogueL',()=>assert.doesNotThrow(()=>cc.admitComparison({...validC,[field]:f(field,limits.CATALOGUE_LIMIT)})));

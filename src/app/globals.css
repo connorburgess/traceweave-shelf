@@ -578,6 +578,11 @@ li a {
   flex-wrap: wrap;
 }
 
+/* Try again reaches into the space above and below its line, so the strip keeps its height when it appears. */
+[data-page-load] .btn {
+  margin-block: -0.35rem;
+}
+
 /* The "Loaded" line does not fit beside the text before it here, and on a phone it takes two lines.
    Keep that room from the start, so the page does not move. */
 @media (max-width: 940px) {
@@ -588,7 +593,11 @@ li a {
 
 @media (max-width: 480px) {
   .local-strip-inner > [data-page-load] {
-    min-height: 2lh;
+    min-height: calc(2lh + 0.35rem);
+  }
+  /* Here Try again can stand under the text, and must not cover it. */
+  [data-page-load] .btn {
+    margin-top: -0.1rem;
   }
 }
 

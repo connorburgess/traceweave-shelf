@@ -147,6 +147,9 @@ export function ShelfApp() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [keyNoticeDismissed, setKeyNoticeDismissed] = useState(true);
 
+  // False until the effect below has read what this browser keeps. Until then the lists here are empty
+  // whatever is stored, and saving from them would replace it, so nothing that needs them may start.
+  const [storedDataRead, setStoredDataRead] = useState(false);
   const [cards, setCards] = useState<ShelfCard[]>([]);
   const [keys, setKeys] = useState<LocalSigningKey[]>([]);
   const [trustedKeys, setTrustedKeys] = useState<string[]>([]);
@@ -172,6 +175,7 @@ export function ShelfApp() {
       setLookbackDays(loadLookbackDays());
       setLastBackupAt(loadLastBackupAt());
       setRestoredBackup(loadRestoredBackup());
+      setStoredDataRead(true);
       try {
         setKeyNoticeDismissed(window.localStorage.getItem(KEY_NOTICE_DISMISSED) === "1");
       } catch {
@@ -392,12 +396,16 @@ export function ShelfApp() {
   };
 
   const renderPanel = (tab: TabId) => {
+    if (!storedDataRead && (tab === "register" || tab === "verify")) {
+      return <p role="status">Reading the keys and cards kept in this browser…</p>;
+    }
     switch (tab) {
       case "shelf":
         return (
           <ShelfTab
             cards={cards}
             loadingSamples={loadingSamples}
+            storedDataRead={storedDataRead}
             onLoadSamples={() => void handleLoadSamples()}
             onClearSamples={handleClearSamples}
             onGoRegister={() => selectTab("register")}
@@ -537,7 +545,7 @@ export function ShelfApp() {
                 type="button"
                 className="btn btn-sm"
                 aria-haspopup="dialog"
-                aria-expanded={drawerOpen}
+                aria-expanded={drawerOpen && storedDataRead}
                 onClick={() => setDrawerOpen(true)}
               >
                 <KeyIcon size={14} />
@@ -706,7 +714,8 @@ export function ShelfApp() {
 
       <KeysBackupDrawer
         shelfBusy={loadingSamples || registering}
-        open={drawerOpen}
+        // Asked for too early, it opens as soon as the keys are read.
+        open={drawerOpen && storedDataRead}
         onClose={handleCloseDrawer}
         returnFocusTo={keysButtonRef}
         keys={keys}
