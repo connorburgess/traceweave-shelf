@@ -2,7 +2,7 @@ import { observeCall } from "./core-observation";
 import type { CoreObservation } from "./core-observation";
 import type { TraceweaveWasmInstance } from "./wasm";
 import { COMPARE_PROFILES, getComparisonConfigJson } from "./wasm";
-import { EXTENSIONS, displayFilename, isSourceName } from "./fingerprint";
+import { EXTENSIONS, isSourceName, nameFiles, repeatedOrTooLarge } from "./fingerprint";
 import { FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT, CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, requireDocument, checkDocument, sourceFrameBytes, checkCombined } from "./core-admission";
 export { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./core-admission";
 import type { SourceMetadata } from "./fingerprint";
@@ -55,14 +55,9 @@ export function catalogueProfileFromTail(tail: string): CatalogueProfile {
 export const PROFILE_TAIL_BYTES = 512;
 export function admitCandidateSourceMetadata(sources: SourceMetadata[]) {
   if (!sources.length || sources.length > FILE_LIMIT) throw new Error(`Select 1–${FILE_LIMIT} candidate source files.`);
-  const misnamed = sources.filter(f => !isSourceName(f.name)).map(f => displayFilename(f.name));
-  if (misnamed.length) throw new Error(`${misnamed.join(", ")}: candidate source IDs must match the engine rule: 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Rename incompatible files before selecting them; filenames are used unchanged.`);
-  const seen = new Set<string>();
-  for (const f of sources) {
-    if (seen.has(f.name)) throw new Error(`Duplicate candidate source ID: ${f.name}`);
-    seen.add(f.name);
-    checkDocument(f, SOURCE_LIMIT, f.name);
-  }
+  const lines = repeatedOrTooLarge(sources), misnamed = sources.filter(f => !isSourceName(f.name));
+  if (misnamed.length) lines.unshift(`${nameFiles(misnamed)}: candidate source IDs must match the engine rule: 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Rename incompatible files before selecting them; filenames are used unchanged.`);
+  if (lines.length) throw new Error(lines.join("\n"));
 }
 export function admitComparison(selection: CompareSelection) {
   if (selection.mode !== "catalogues" && selection.mode !== "sources") throw new Error("Unsupported comparison path.");
@@ -159,10 +154,10 @@ export function admitConfiguredSources(tw: TraceweaveWasmInstance, config: Uint8
   const cfg = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(config));
   const profile = Object.values(COMPARE_PROFILES).find(p => p.wasmProfile === cfg.profile && p.profileVersion === cfg.profileVersion && p.contract === cfg.contract);
   if (!profile) throw new Error("This source-file path supports only the five existing frozen Shelf profiles.");
-  for (const s of sources) {
-    if (!s.name.endsWith(EXTENSIONS[profile.id])) throw new Error(`${s.name}: wrong extension for selected configuration; sources were not read.`);
-  }
-  const oversized = sources.filter(s => s.size > cap).map(s => s.name);
-  if (oversized.length) throw new Error(`${oversized.join(", ")}: larger than the selected config's ${cap} byte cap; sources were not read.`);
+  const extension = EXTENSIONS[profile.id], lines = [];
+  const wrongType = sources.filter(s => !s.name.endsWith(extension)), oversized = sources.filter(s => s.size > cap);
+  if (wrongType.length) lines.push(`Not ${extension} files: ${nameFiles(wrongType)}. The candidate extraction configuration needs ${extension} files; sources were not read.`);
+  if (oversized.length) lines.push(`${nameFiles(oversized)}: larger than the selected config's ${cap} byte cap; sources were not read.`);
+  if (lines.length) throw new Error(lines.join("\n"));
   return cap;
 }

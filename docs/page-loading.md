@@ -17,12 +17,12 @@ A connection can stall without ever failing. So each file (the engine, each pict
 
 The limit is that long so that it does not cut off slow connections. The engine is about 334 kB as Vercel compresses it, which arrives within 120 seconds at about 22 kbit/s. If the four pictures (about 300 kB) arrive at the same time and take half the connection, that is about 45 kbit/s. Pictures that have arrived are kept, so a second try has less to load.
 
-Nobody has to wait for the limit: cancelling a job that is waiting for the engine and starting again ends the old request and makes a new one.
+Nobody has to wait for the limit: cancelling a job that is waiting for the engine and starting again replaces a request that has stalled. Shelf does that once nothing has arrived for three seconds, and allows twice as long for each new request. A request that is still getting data goes on, so editing in How matching works does not restart the download.
 
 ## Jobs
 
 - Each job still gets its own worker and its own engine instance. Only the compiled engine is shared; it holds no input. Cancel, leaving the tab and unmounting terminate the worker, which frees the instance and its memory.
-- A job started while the engine is loading waits and says so. That notice does not travel as a worker message (`onwaiting` in `src/lib/core-job.ts`), so no tab can take it for a result. If the job is cancelled while waiting, no worker starts. If loading fails, the job ends with that reason.
+- A job started while the engine is loading waits and says so, then says that the engine has loaded. That notice does not travel as a worker message (`onwaiting` in `src/lib/core-job.ts`), so no tab can take it for a result. If the job is cancelled while waiting, no worker starts. If loading fails, the job ends with that reason.
 - The checks on the engine are the ones each job made before: a successful response, a file that compiles, and no imports. The import check runs at load and again in each worker. The page has never compared the engine with a pinned digest; the repository tests do.
 - Register and the sample cards use one engine instance in the page itself, created on first use, as before.
 

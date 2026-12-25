@@ -62,6 +62,10 @@ const server = http.createServer((req, res) => {
     const body = fs.readFileSync(file);
     if (engine === 'hold') { held.push({ res, body }); return; }
     if (engine === 'half') { res.writeHead(200, { 'Content-Type': 'application/wasm', 'Content-Length': body.length }); res.write(body.subarray(0, body.length >> 1)); held.push({ res, body: body.subarray(body.length >> 1) }); return; }
+    if (engine === 'slow') { // About five seconds, never silent for long.
+      const size = Math.ceil(body.length / 12); let sent = 0; res.writeHead(200, { 'Content-Type': 'application/wasm', 'Content-Length': body.length });
+      const more = () => { if (res.destroyed) return; res.write(body.subarray(sent, sent += size)); if (sent < body.length) setTimeout(more, 400); else res.end(); }; more(); return;
+    }
     if (engine === 'fail') { res.writeHead(503).end(); return; }
     if (engine === 'error with a good body') { res.writeHead(503, { 'Content-Type': 'application/wasm' }).end(body); return; }
     if (engine === 'asks for an import') { res.writeHead(200, { 'Content-Type': 'application/wasm' }).end(importingModule); return; }
@@ -308,11 +312,29 @@ try {
         await flow.prepare?.(p); await flow.start(p); await p.text('Waiting for the engine to load'); await p.click(flow.cancel);
         await p.wait(`${p.PANEL}.innerText.includes('Cancelled.')`); recover();
         await delay(200); assert.equal(workers, 0, 'the cancelled job started no worker');
-        await (flow.again ?? flow.start)(p); await flow.done(p); await reaches(p, 'ready');
+        // A silent request is replaced after three seconds.
+        await (flow.again ?? flow.start)(p); await p.wait(`document.querySelector('[data-page-load]').dataset.pageLoad==='ready'`, 300); await flow.done(p);
         // An applied operation is followed by a comparison of its result.
         assert.equal(workers, flow.name.endsWith('operation') ? 2 : 1, 'only the second job ran');
       }, { hash: flow.hash });
     }
+
+    // The workers never get their input, so each job is still at work when the page is looked at.
+    for (const flow of flows.filter((flow) => flow.cancel)) await load(`${flow.name}: once the engine has arrived, a working job no longer says it is waiting`, 'hold', async (p) => {
+      await flow.prepare?.(p); await flow.start(p); await p.text('Waiting for the engine to load');
+      await p.evaluate(`Worker.prototype.postMessage=function(){}`); release(); await reaches(p, 'ready');
+      await p.text('The engine has loaded. Working…'); assert.equal(await p.evaluate(`${p.PANEL}.innerText.includes('Waiting for the engine')`), false);
+    }, { hash: flow.hash });
+    await load('How matching works: edits while the engine is arriving slowly do not restart its download', 'slow', async (p) => {
+      for (let i = 0; i < 4; i++) { await p.text('Waiting for the engine to load'); await p.type('#testing-copy', `package main\nfunc edit${i}(a int) int { return a+${i} }\n`); await delay(700); }
+      await p.wait(`document.querySelector('[data-page-load]').dataset.pageLoad==='ready'`, 300); await p.text('Live browser result updated.');
+      assert.equal(engineRequests(), 1);
+    }, { hash: '#how-matching-works' });
+    await load('Compare text: cancelled after half the engine arrived and nothing more, starting again recovers', 'half', async (p) => {
+      await start(p); await p.text('Waiting for the engine to load'); await p.click('Cancel comparison'); recover();
+      await p.click('Run offline comparison'); await p.wait(`document.querySelector('[data-page-load]').dataset.pageLoad==='ready'`, 300); await finished(p);
+      assert.equal(engineRequests(), 2);
+    });
 
     // ---- Files that never arrive. The page's own waits of ten seconds and more run sixty times as fast. ----
     const quick = { init: `{const real=window.setTimeout;window.setTimeout=(fn,ms,...rest)=>real(fn,ms>=10000?ms/60:ms,...rest);}` };
@@ -358,6 +380,15 @@ try {
       const height = () => p.evaluate(`document.fonts.ready.then(()=>document.querySelector('.local-strip').getBoundingClientRect().height)`);
       const before = await height(); release(); await reaches(p, 'ready'); const moved = Math.abs(await height() - before); assert(moved < 1, `changed by ${moved} px`);
     }, { width });
+    await load('At every width from 320 to 1400 px the line under the header keeps its height when loading ends', 'hold', async (p) => {
+      const heights = async () => {
+        const found = {}; await p.evaluate(`document.fonts.ready.then(()=>true)`);
+        for (let width = 320; width <= 1400; width += 20) { await p.call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }); found[width] = await p.evaluate(`document.querySelector('.local-strip').getBoundingClientRect().height`); }
+        return found;
+      };
+      const before = await heights(); release(); await reaches(p, 'ready'); const after = await heights();
+      assert.equal(Object.keys(before).filter((width) => Math.abs(after[width] - before[width]) >= 1).join(' '), '', 'widths at which it moved');
+    });
   }
 
   const unexpected = events.filter((e) => e.method === 'Runtime.exceptionThrown');
