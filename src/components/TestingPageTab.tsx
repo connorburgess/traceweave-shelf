@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import recipes from "../../public/testing-fixtures/recipes.json";
 import expected from "../../public/testing-fixtures/expected.json";
+import provenance from "../../public/testing-fixtures/provenance.json";
 import inputs from "@/lib/testing-inputs.json";
+import { configHref } from "@/lib/catalogue-compare";
 import { engineWorker } from "@/lib/page-load";
 import type { CoreWorker } from "@/lib/core-job";
 import { getComparisonConfigJson, getExtractionConfigJson } from "@/lib/wasm";
@@ -17,6 +19,8 @@ const encoder=new TextEncoder();
 /** The reviewed files of one example. They are part of the page; tests/testing-page/check.mjs checks them against public/testing-fixtures. */
 const texts=(id:string)=>{const c=recipes.cases.find(x=>x.id===id)!;return {sample:inputs[c.sample as keyof typeof inputs],copy:inputs[c.transformed as keyof typeof inputs]};};
 const configs={extraction:encoder.encode(getExtractionConfigJson("go-tokens")),comparison:encoder.encode(getComparisonConfigJson("go-tokens"))};
+/** The file list, byte for byte as in public/testing-fixtures (checked by tests/testing-page/check.mjs), so downloading it is not a request. */
+const fileListHref=configHref(JSON.stringify(provenance,null,2)+"\n");
 const expectation=(id:string)=>expected.cases.find(c=>c.id===id)!;
 /** `shown` is false while the tab is hidden: the live comparison waits until it is shown again. */
 export function TestingPageTab({shown=true}:{shown?:boolean}={}){
@@ -167,7 +171,7 @@ export function TestingPageTab({shown=true}:{shown?:boolean}={}){
       <p role="note">{operationNote}</p>
       <p className="field-hint">What each edit does exactly, and its limits, is in the <a href="https://github.com/connorburgess/traceweave-shelf/blob/main/docs/testing-page.md" target="_blank" rel="noreferrer">matching examples docs on GitHub</a>.</p>
     </div>
-    <p className="field-hint">The examples are synthetic Go files with stored reference results. <a href="/testing-fixtures/provenance.json" download>Download the example file list</a>. Inputs and results are not stored.</p>
+    <p className="field-hint">The examples are synthetic Go files with stored reference results. <a href={fileListHref} download="provenance.json">Download the example file list</a>. Inputs and results are not stored.</p>
     <MatchingNote docsHref="https://github.com/connorburgess/traceweave-shelf/blob/main/docs/testing-page.md" docsLabel="matching examples docs on GitHub" bodyBytes />
   </section>;
 }

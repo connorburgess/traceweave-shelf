@@ -23,6 +23,8 @@ try{
  // The page carries these files itself, so opening an example is not a request.
  const carried=JSON.parse(fs.readFileSync('src/lib/testing-inputs.json','utf8')),used=[...new Set(recipes.cases.flatMap(c=>[c.sample,c.transformed]))];
  assert.deepEqual(Object.keys(carried).sort(),used.sort());for(const name of used)assert.deepEqual(new TextEncoder().encode(carried[name]),read(name),name);
+ // The page writes the file list out from its parsed content; this is the same expression.
+ assert.equal(JSON.stringify(manifest,null,2)+'\n',fs.readFileSync(path.join(p,'provenance.json'),'utf8'));
  assert.equal(sha(configs.extraction),expected.extractionConfigSha256);assert.equal(sha(configs.comparison),expected.comparisonConfigSha256);
  for(const c of recipes.cases){
   const r={...configs,sample:read(c.sample),transformed:read(c.transformed)},e=expected.cases.find(x=>x.id===c.id),result=api.computeTesting(tw,r);

@@ -18,6 +18,8 @@ import { LimitsBlock } from "./LimitsBlock";
 interface ShelfTabProps {
   cards: ShelfCard[];
   loadingSamples: boolean;
+  /** False for a moment after the page opens, until the stored keys and cards are read. */
+  storedDataRead: boolean;
   onLoadSamples: () => void;
   onClearSamples: () => void;
   onGoRegister: () => void;
@@ -54,6 +56,7 @@ const CATEGORIES: Array<{ id: "all" | MediaCategory; label: string }> = [
 export function ShelfTab({
   cards,
   loadingSamples,
+  storedDataRead,
   onLoadSamples,
   onClearSamples,
   onGoRegister,
@@ -303,7 +306,7 @@ export function ShelfTab({
                 type="button"
                 className="link-button"
                 onClick={onLoadSamples}
-                disabled={loadingSamples}
+                disabled={loadingSamples || !storedDataRead}
               >
                 {loadingSamples ? "signing sample cards…" : "explore sample cards"}
               </button>

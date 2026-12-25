@@ -19,6 +19,10 @@ The limit is that long so that it does not cut off slow connections. The engine 
 
 Nobody has to wait for the limit: cancelling a job that is waiting for the engine and starting again replaces a request that has stalled. Shelf does that once nothing has arrived for three seconds, and allows twice as long for each new request. A request that is still getting data goes on, so editing in How matching works does not restart the download.
 
+## Before the stored keys and cards are read
+
+The page can take a click a moment before it has read the keys, cards and settings kept in the browser. Until then its own lists are empty, and saving from them would replace what is stored. So everything that uses them waits (`storedDataRead` in `src/components/ShelfApp.tsx`): the sample cards button is disabled, Register and Verify say that Shelf is reading, and Keys & Backup opens once the keys are there.
+
 ## Jobs
 
 - Each job still gets its own worker and its own engine instance. Only the compiled engine is shared; it holds no input. Cancel, leaving the tab and unmounting terminate the worker, which frees the instance and its memory.
@@ -30,13 +34,13 @@ Nobody has to wait for the limit: cancelling a job that is waiting for the engin
 
 - **Worker code.** Next gives each worker a file that is fetched for every job. `next.config.ts` instead joins the workers, the modules they import and the engine loader into one text inside the page, and the page starts workers from it (a `blob:` address). A module that cannot be joined stops the build (`tests/worker-source/check.mjs`). The site sends no content security policy today; one that limits workers would need `worker-src blob:`, or every job would fail. `next dev` needs a restart after a worker or a module it uses changes.
 - **The Go comparison configuration**, for automatic use and for its download links.
-- **The example files** of How matching works.
+- **The example files** of How matching works, and the list of them it offers for download.
 - **The tab icons.** Chrome fetches them again when the address changes, which every Shelf tab does.
 - **Fonts: Latin files only.** The other alphabets used to be fetched when such a letter first appeared, so what a person typed caused a request. Those letters now use the device's own fonts.
 
 ## What still uses the network
 
-Only what a person chooses: links to other sites, the example file list on How matching works, opening or reloading Shelf, and adding it to a phone's home screen (the phone fetches the large icon). Registration has no network option. There is no service worker and no offline cache: reloading needs a connection, and a new version arrives on the next load.
+Only what a person chooses: links to other sites, opening or reloading Shelf, and adding it to a phone's home screen (the phone fetches the large icon). Registration has no network option. There is no service worker and no offline cache: reloading needs a connection, and a new version arrives on the next load.
 
 ## Test
 

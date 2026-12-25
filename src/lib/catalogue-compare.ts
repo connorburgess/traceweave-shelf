@@ -35,7 +35,7 @@ export interface CatalogueComparisonResult {
 export const SHIPPED_COMPARISON_CONFIGS: Readonly<Record<string, string>> = {
   "go-tokens": getComparisonConfigJson("go-tokens"),
 };
-/** A link target that already holds the configuration, for a download link. */
+/** A link target that already holds the file, for a download link. */
 export const configHref = (text: string) => "data:application/json;charset=utf-8," + encodeURIComponent(text);
 export type CatalogueProfile =
   | { state: "none" }
