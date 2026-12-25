@@ -36,23 +36,39 @@ function setState(next: PageLoad) {
   for (const listener of listeners) listener();
 }
 
-/** Ends the engine request that is under way, if any, and makes a new one for everyone waiting. */
-let askAgain: (() => void) | null = null;
+/** Replaces the engine request under way, for everyone waiting, once nothing has arrived for a while. A request that is getting data goes on. */
+let replaceIfQuiet: (() => void) | null = null;
 async function fetchEngine(): Promise<ArrayBuffer> {
+  // Doubled for each new request, so a server that is only slow to answer still gets the time it needs.
+  let quietLimit = 3_000;
   for (;;) {
     const request = new AbortController();
-    let again = false;
-    askAgain = () => { again = true; request.abort(); };
+    let again = false, lastData = performance.now(), timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      clearTimeout(timer);
+      const left = lastData + quietLimit - performance.now();
+      if (left > 0) timer = setTimeout(check, left);
+      else { again = true; request.abort(); }
+    };
+    replaceIfQuiet = check;
     try {
       return await withinLimit((async () => {
         const response = await fetch(ENGINE_URL, { signal: request.signal });
-        if (!response.ok) throw new Error(`status ${response.status}`);
-        return await response.arrayBuffer();
+        if (!response.ok || !response.body) throw new Error(`status ${response.status}`);
+        const reader = response.body.getReader(), parts = [];
+        for (;;) {
+          lastData = performance.now();
+          const { done, value } = await reader.read();
+          if (done) return await new Blob(parts).arrayBuffer();
+          parts.push(value);
+        }
       })(), () => request.abort());
     } catch (cause) {
       if (!again) throw cause;
+      quietLimit *= 2;
     } finally {
-      askAgain = null;
+      clearTimeout(timer);
+      replaceIfQuiet = null;
     }
   }
 }
@@ -143,10 +159,10 @@ export function usePageLoad(): PageLoad {
 let waitCancelled = false;
 /**
  * For work that needs the engine now. Starting work after a failed load is also a retry, and so is
- * starting again after cancelling a wait: the request under way may have stalled.
+ * starting again after cancelling a wait: if the request under way has stalled, it is replaced.
  */
 function engineForWork(): Promise<WebAssembly.Module> {
-  if (waitCancelled) askAgain?.();
+  if (waitCancelled) replaceIfQuiet?.();
   waitCancelled = false;
   if (state === "failed") void loadPage();
   return compiledEngine();
@@ -167,7 +183,7 @@ function startWorker(name: WorkerName): Worker {
 /**
  * A worker for one job. If the engine is still loading, the job waits for it; if loading fails, the job
  * reports that as its error. terminate() works at any time: a job ended while waiting never starts a worker.
- * Waiting is reported through `onwaiting`, never as a message: a message is always from the job itself.
+ * Waiting, and the end of it, is reported through `onwaiting`, never as a message: a message is always from the job itself.
  */
 export function engineWorker(name: WorkerName): CoreWorker {
   let worker: Worker | null = null, waiting = false, ended = false;
@@ -176,13 +192,14 @@ export function engineWorker(name: WorkerName): CoreWorker {
     onerror: null,
     onwaiting: null,
     postMessage(input) {
-      if (!engineReady) job.onwaiting?.("Waiting for the engine to load…");
-      waiting = !engineReady;
+      const waited = waiting = !engineReady;
+      if (waited) job.onwaiting?.("Waiting for the engine to load…");
       engineForWork().finally(() => { waiting = false; }).then((compiled) => {
         if (ended) return;
         worker = startWorker(name);
         worker.onmessage = (event) => job.onmessage?.(event);
         worker.onerror = (event) => job.onerror?.(event);
+        if (waited) job.onwaiting?.("The engine has loaded. Working…");
         worker.postMessage({ ...(input as object), engine: compiled });
       }).catch((error: Error) => { if (!ended) job.onmessage?.({ data: { error: error.message } } as MessageEvent); });
     },

@@ -122,7 +122,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
         <span id={`${id}-selection`} aria-live="polite">{files.length?`${files.length} ${files.length===1?"file":"files"} selected`:"No files selected"}</span>
       </div>
       {refusal&&<p key={refusal.count} className="field-error" role="alert" id={`${id}-error`}>
-        {refusal.message}{afterRefusedSources(refusal.message,refusal.names,files.map(f=>f.name))}
+        <span className="refusal-lines">{refusal.message}</span>{refusal.message.includes("\n")&&<br />}{afterRefusedSources(refusal.message,refusal.names,files.map(f=>f.name))}
       </p>}
       {files.length>0&&<ul>{files.map(f=><li key={f.name}>{f.name} — {f.size} bytes</li>)}</ul>}
     </div>;
@@ -173,7 +173,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       <p className="field-hint">Files are used exactly as given and compared in this browser; nothing is stored. A configuration that needs a suppression catalogue is rejected here. Downloads may reveal filenames, digests, spans and fingerprints, so check them before sharing.</p>
       <button ref={startButton} type="button" className="btn btn-primary" disabled={busy} onClick={start}>Compare catalogue inputs</button>{" "}
       {busy&&<button ref={cancelButton} type="button" className="btn" onClick={cancel}>Cancel catalogue comparison</button>}
-      <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert">{error}</p>}
+      <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite">{status}</p><p aria-live="off">{heartbeat}</p>{error&&<p role="alert" className="refusal-lines">{error}</p>}
       {result&&<div>
         {result.status==="rejected"?<>
           <h2>The engine could not compare these files</h2>

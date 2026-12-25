@@ -20,13 +20,32 @@ export interface FingerprintOutput {
   outcomes: Array<{ id: string; code: string }>;
 }
 
-/** Lets the picker explain filename errors without parsing worker messages. */
-export class SourceNameError extends Error {}
+/** Lets the picker explain filename errors without parsing worker messages. `others` holds the refusals for other reasons. */
+export class SourceNameError extends Error {
+  constructor(message: string, readonly others: string) { super(message); }
+}
 
 // Keep line breaks and direction controls in a filename from rearranging the alert.
 export function displayFilename(name: string): string {
   return name.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,
     ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`) || "(empty name)";
+}
+
+/** Names files in a refusal: the first five, then how many more there are. A repeated name is given once. */
+export function nameFiles(files: readonly { name: string }[]): string {
+  const names = [...new Set(files.map(file => displayFilename(file.name)))];
+  return names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
+}
+
+/** Refusals that need only names and sizes: one line per reason, each naming every file it is about. */
+export function repeatedOrTooLarge(files: readonly SourceMetadata[]): string[] {
+  const seen = new Set<string>();
+  const repeated = files.filter(file => isSourceName(file.name) && (seen.has(file.name) || !seen.add(file.name)));
+  const tooLarge = files.filter(file => !Number.isSafeInteger(file.size) || file.size < 0 || file.size > SOURCE_LIMIT);
+  const lines = [];
+  if (repeated.length) lines.push(`Same name more than once: ${nameFiles(repeated)}. Rename files so that each name is different.`);
+  if (tooLarge.length) lines.push(`Too large (the limit is ${SOURCE_LIMIT.toLocaleString("en-US")} bytes per file): ${nameFiles(tooLarge)}.`);
+  return lines;
 }
 
 /**
@@ -50,21 +69,13 @@ export function admitSources(files: readonly SourceMetadata[], profile: CompareP
   if (!files.length) throw new Error("Select at least one supported source file.");
   if (files.length > FILE_LIMIT) throw new Error(`At most ${FILE_LIMIT} source files are allowed.`);
   const config = getExtractionConfigJson(profile);
-  const names = new Set<string>();
-
-  for (const file of files) {
-    if (!isSourceName(file.name)) {
-      throw new SourceNameError("Rename the file before selecting it: catalogue IDs must be 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Filenames are used unchanged.");
-    }
-    if (names.has(file.name)) throw new Error(`Duplicate filename: ${file.name}. Rename one file before selecting it.`);
-    names.add(file.name);
-    if (!file.name.endsWith(EXTENSIONS[profile])) {
-      throw new Error(`${file.name}: select ${EXTENSIONS[profile]} files for this profile. No automatic profile switching is performed.`);
-    }
-    if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > SOURCE_LIMIT) {
-      throw new Error(`${file.name}: maximum source size is ${SOURCE_LIMIT.toLocaleString("en-US")} bytes.`);
-    }
+  const lines = repeatedOrTooLarge(files);
+  if (files.some(file => !isSourceName(file.name))) {
+    throw new SourceNameError("Rename the file before selecting it: catalogue IDs must be 1–64 lowercase ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Filenames are used unchanged.", lines.join("\n"));
   }
+  const extension = EXTENSIONS[profile], wrongType = files.filter(file => !file.name.endsWith(extension));
+  if (wrongType.length) lines.unshift(`Not ${extension} files: ${nameFiles(wrongType)}. Choose ${extension} files or change the profile.`);
+  if (lines.length) throw new Error(lines.join("\n"));
   checkCombined(new TextEncoder().encode(config).length + sourceFrameBytes(files));
   return config;
 }

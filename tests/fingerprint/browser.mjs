@@ -185,7 +185,7 @@ try {
  await wait(`document.body.innerText.includes('Catalogue ready. Review every entry')`);
  // Over-limit selection is refused before worker start, with a clear error, and the finished catalogue of the earlier file stays.
  await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File([new Uint8Array(1048577)],'large.go'));document.querySelector('#fingerprint-files').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:d}));})()`);
- await wait(`document.body.innerText.includes('maximum source size')`);
+ await wait(`document.body.innerText.includes('Too large (the limit is 1,048,576 bytes per file): large.go.')`);
  assert(await evaluate(`document.body.innerText.includes('Still selected: drop.go, chosen earlier.')`));
  assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download catalogue')`),true);
  // Cancel during a running job whose worker has not been given its input yet, not a core phase/timing budget probe.

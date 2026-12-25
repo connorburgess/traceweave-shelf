@@ -7,8 +7,6 @@
  * - 320 px width and an axe scan of the changed views.
  * Serves the static export in out/ (or SHELF_RENDER_ROOT). All inputs are made-up test content.
  * Every case runs even if an earlier one failed, so one run reports every failure.
- * The scan leaves out link-in-text-block: links in running text are marked by colour alone across
- * the whole site, which is a separate design change.
  * Not checked here: screen reader speech, the system file dialog, physical devices.
  */
 import fs from 'node:fs';
@@ -138,7 +136,7 @@ try {
     await evaluate(`(()=>{const c=Array.from(${PANEL}.querySelectorAll('button')).find(b=>/^Cancel /.test(b.textContent));c?.click();document.activeElement.blur();})()`);
   };
   const scan = async (name) => {
-    const found = await evaluate(`axe.run(${PANEL},{runOnly:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice'],rules:{'link-in-text-block':{enabled:false}}}).then(r=>r.violations.map(v=>v.id+': '+v.nodes.map(n=>n.target.join(' ')).join(', ')))`);
+    const found = await evaluate(`axe.run(${PANEL},{runOnly:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice']}).then(r=>r.violations.map(v=>v.id+': '+v.nodes.map(n=>n.target.join(' ')).join(', ')))`);
     assert.deepEqual(found, [], 'axe: ' + name);
   };
   const fits = async (name) => {
@@ -308,6 +306,7 @@ try {
   // A refused file changes nothing but its own message.
   const bigConfig = write('big-config.json', Buffer.alloc(65_537)), bigCatalogue = write('big-catalogue.json', Buffer.alloc(4_194_305)), bigSource = write('big.go', Buffer.alloc(1_048_577));
   const TOO_BIG = { config: 'maximum 65,536 bytes; refused before reading.', catalogue: 'maximum 4,194,304 bytes; refused before reading.' };
+  const TOO_LARGE = 'Too large (the limit is 1,048,576 bytes per file): ';
   const text = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??null`);
   // Records what the page's live regions say from here on: new alerts, and changed status and selection lines.
   const listen = () => evaluate(`(()=>{const p=${PANEL};window.__said=[];window.__listener?.disconnect();window.__listener=new MutationObserver(list=>{const now=new Set();for(const m of list){const e=m.target.nodeType===1?m.target:m.target.parentElement;const live=e?.closest('[role="alert"],[aria-live="polite"]');if(live)now.add(live);for(const n of m.addedNodes)if(n.nodeType===1){if(n.matches('[role="alert"]'))now.add(n);n.querySelectorAll('[role="alert"]').forEach(a=>now.add(a));}}for(const n of now)if(n.isConnected)window.__said.push(n.textContent);});window.__listener.observe(p,{subtree:true,childList:true,characterData:true});})()`);
@@ -350,7 +349,7 @@ try {
     await open(fingerprint.panel); await profile('rs-tokens'); await profile('go-tokens');
     await select('#fingerprint-files', [source, second]); await finishRun(fingerprint);
     const saved = await save(fingerprint.download, 'case.go-and-1-more.go-tokens.catalogue.json');
-    await refuseFingerprint([bigSource], 'File refused big.go: maximum source size is 1,048,576 bytes.Still selected: case.go and other.go, chosen earlier.', true);
+    await refuseFingerprint([bigSource], 'File refused ' + TOO_LARGE + 'big.go.Still selected: case.go and other.go, chosen earlier.', true);
     await select('#fingerprint-files', [source, badName]); await evaluate(`document.querySelector('#fingerprint-names').scrollIntoView({block:'center'})`); await shot('fingerprint-refused-kept');
     const names = await text('#fingerprint-names');
     assert(names.startsWith(NAMES('Not Allowed.go', 'Try not-allowed.go')), names); assert(names.includes('None of the 2 files just chosen is in use. Still selected: case.go and other.go, chosen earlier.'), names);
@@ -365,8 +364,43 @@ try {
     await open(fingerprint.panel); await profile('go-tokens'); await select('#fingerprint-files', [source]); await select('#fingerprint-files', [bigSource]);
     assert((await text('#fingerprint-names')).includes('Still selected: case.go, chosen earlier.'));
     await profile('rs-tokens'); assert.equal(await text('#fingerprint-names'), null); assert.equal(await text('#fingerprint-selection'), 'No files selected.');
-    await select('#fingerprint-files', [source]); assert.equal(await text('#fingerprint-names'), 'File refused case.go: select .rs files for this profile. No automatic profile switching is performed.');
+    await select('#fingerprint-files', [source]); assert.equal(await text('#fingerprint-names'), 'File refused Not .rs files: case.go. Choose .rs files or change the profile.');
     await profile('go-tokens');
+  });
+  // Several files refused at once: every one is named, by reason.
+  fs.mkdirSync(inTmp('again'));
+  const large = Array.from({ length: 12 }, (_, i) => write(`large-${i + 1}.go`, Buffer.alloc(1_048_577)));
+  const twice = [source, second].flatMap((file) => [file, write('again/' + path.basename(file), 'package again\n')]);
+  const wrong = ['notes.txt', 'tool.py'].map((name) => write(name, 'x\n'));
+  const REPEATED = 'Same name more than once: case.go, other.go. Rename files so that each name is different.';
+  const LARGE = TOO_LARGE + 'large-1.go, large-2.go, large-3.go, large-4.go, large-5.go and 7 more.';
+  const KEPT = (count) => `None of the ${count} files just chosen is in use. Still selected: case.go, chosen earlier.`;
+  /** Each reason is on a line of its own on screen, inside the message. */
+  const lines = (selector) => evaluate(`document.querySelector('${selector}').innerText.split('\\n').filter(Boolean)`);
+  await check('Fingerprint: every refused file is named, by reason', async () => {
+    await open(fingerprint.panel); await profile('rs-tokens'); await profile('go-tokens'); await select('#fingerprint-files', [source]);
+    const show = async (name) => { await evaluate(`document.querySelector('#fingerprint-names').scrollIntoView({block:'center'})`); await shot(name); };
+    await select('#fingerprint-files', large); await show('fingerprint-many-too-large');
+    assert.equal(await text('#fingerprint-names'), 'Files refused ' + LARGE + KEPT(12));
+    await select('#fingerprint-files', twice); assert.equal(await text('#fingerprint-names'), 'Files refused ' + REPEATED + KEPT(4));
+    await select('#fingerprint-files', [...wrong, second]); assert.equal(await text('#fingerprint-names'), 'Files refused Not .go files: notes.txt, tool.py. Choose .go files or change the profile.' + KEPT(3));
+    await select('#fingerprint-files', [...large, ...twice, ...wrong]); await show('fingerprint-refused-by-reason');
+    assert.deepEqual(await lines('#fingerprint-names'), ['Files refused Not .go files: notes.txt, tool.py. Choose .go files or change the profile.', REPEATED, LARGE, KEPT(18)]);
+    await width(320); await fits('many refused'); await scan('many refused at 320 px'); await show('fingerprint-refused-by-reason-320'); await width(1280);
+    // Beside a name that needs changing, the other reasons are given too.
+    await select('#fingerprint-files', [badName, ...large]);
+    const names = await text('#fingerprint-names'); assert(names.startsWith('Check the filenamesFile 1 · Not Allowed.goTry not-allowed.go'), names); assert(names.endsWith(LARGE + KEPT(13)), names);
+  });
+  await check('Candidate source files: every refused file is named, by reason', async () => {
+    await open(compare.panel); await mode('catalogues'); await mode('sources'); await pickSources([source]);
+    await pickSources(large); await show('sources-many-too-large'); assert.equal(await text('#catalogue-sources-error'), LARGE + ' ' + KEPT(12));
+    await pickSources(twice); assert.equal(await text('#catalogue-sources-error'), REPEATED + ' ' + KEPT(4));
+    await pickSources([badName, ...large, ...twice]); await show('sources-refused-by-reason');
+    assert.deepEqual(await lines('#catalogue-sources-error'), [BAD, REPEATED, LARGE, KEPT(17)]);
+    await width(320); await fits('many sources refused'); await scan('many sources refused at 320 px'); await width(1280);
+    // The extension depends on the extraction configuration, so it is checked at the start of a run.
+    await select('#catalogue-reference', [reference]); await select('#catalogue-extractionConfig', [extraction]); await pickSources([source, ...wrong]); await wait(`${PANEL}.innerText.includes('picked from the reference catalogue.')`);
+    await refusal(compare, 'Not .go files: notes.txt, tool.py. The candidate extraction configuration needs .go files; sources were not read.', 'sources-wrong-extension');
   });
   const shipped = () => wait(`${PANEL}.innerText.includes('Using Shelf’s comparison configuration for Go (go-tokens), picked from the reference catalogue.')`);
   await check('Catalogue comparison: a refused file keeps the earlier file, report and download', async () => {
@@ -405,7 +439,7 @@ try {
     assert.deepEqual((await picker()).list, sizes);
     await width(320); await delay(100); await fits('sources refused beside a report'); await scan('sources refused beside a report at 320 px'); await show('sources-refused-kept-320'); await width(1280);
     await select('#catalogue-sources', [bigSource]);
-    assert.equal(await text('#catalogue-sources-error'), 'big.go: maximum 1,048,576 bytes; refused before reading. Still selected: case.go and other.go, chosen earlier.');
+    assert.equal(await text('#catalogue-sources-error'), TOO_LARGE + 'big.go. Still selected: case.go and other.go, chosen earlier.');
     await pickSources([source, second]); await finishRun(compare);
     await refuseAndKeep({ flow: compare, input: '#catalogue-extractionConfig', files: [bigConfig], error: '#catalogue-extractionConfig-error', selection: '#catalogue-extractionConfig-selection', result: true, message: `big-config.json was refused. Candidate extraction configuration (exact bytes): ${TOO_BIG.config} Still selected: extract.json, chosen earlier.` });
   });

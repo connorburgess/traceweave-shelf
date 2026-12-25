@@ -49,11 +49,11 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
    choose(['line\n\u202ename.go']);
    assert.match(text(alert()), /line\\u000a\\u202ename\.go/);
    choose(['other.py','Bad Name.go']);
-   assert.match(text(alert()), /other\.py: select \.go files/);
-   assert.deepEqual(suggestions(),[]);
+   assert.match(text(alert()), /File 1 · other\.pyChoose a \.go file or change the profile\./);
+   assert.deepEqual(suggestions(),['bad-name.go']);
    choose(['same.go','same.go','Bad.go']);
-   assert.match(text(alert()), /Duplicate filename/);
-   assert.deepEqual(suggestions(),[]);
+   assert.match(text(alert()), /Same name more than once: same\.go\./);
+   assert.deepEqual(suggestions(),['bad.go']);
    select('fingerprint-files');render();
    assert(!alert());
    assert.equal(picker().props['aria-invalid'],false);

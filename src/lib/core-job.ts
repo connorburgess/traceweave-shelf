@@ -5,7 +5,7 @@ export interface CoreWorker {
   postMessage(input: unknown): void;
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
-  /** Called with a line to show when the job cannot start yet. Not a message, so it cannot be taken for a result. */
+  /** Called with a line to show when the job cannot start yet, and again when it can. Not a message, so it cannot be taken for a result. */
   onwaiting?: ((status: string) => void) | null;
 }
 interface Callbacks<T> {

@@ -42,7 +42,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
   const {busy:running,startButton,cancelButton,statusMessage,status,setStatus,heartbeat,canDownload,invalidate,run}=useCoreJob(lease,"Select files and an extraction profile.");
   const [error, setError] = useState("");
   // About files Shelf did not take. `count` makes a repeated refusal a new alert, so it is announced again.
-  const [refusal, setRefusal] = useState<{ message: string; hints: ReturnType<typeof filenameHints> | null; names: string[]; count: number } | null>(null);
+  const [refusal, setRefusal] = useState<{ message: string; hints: ReturnType<typeof filenameHints> | null; others: string; names: string[]; count: number } | null>(null);
   const [result, setResultState] = useState<FingerprintOutput | null>(null);
   const currentResult=useRef<FingerprintOutput|null>(null);
   function setResult(value:FingerprintOutput|null){currentResult.current=value;setResultState(value);}
@@ -60,6 +60,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       setRefusal(previous => ({
         message: err instanceof Error ? err.message : "Unable to select files.",
         hints: err instanceof SourceNameError ? filenameHints(names, EXTENSIONS[profile]) : null,
+        others: err instanceof SourceNameError ? err.others : "",
         names,
         count: (previous?.count ?? 0) + 1,
       }));
@@ -148,7 +149,8 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
           </ul>
           If you rename a file, do it on your device and select it again. Shelf uses each filename as its catalogue ID.
           Use up to 64 lowercase letters (a–z), digits, dots, underscores or hyphens.
-          Start with a letter or digit.</> : <><strong>{refusal.names.length > 1 ? "Files refused" : "File refused"}</strong>{" "}{refusal.message}</>}
+          Start with a letter or digit.
+          {refusal.others && <p className="refusal-lines">{refusal.others}</p>}</> : <><strong>{refusal.names.length > 1 ? "Files refused" : "File refused"}</strong>{" "}<span className="refusal-lines">{refusal.message}</span></>}
           {afterRefusal && <p>{afterRefusal}</p>}
         </div>
       )}
@@ -162,7 +164,7 @@ export function FingerprintTab({lease}:{lease:CoreJobLease}) {
       {running && <button ref={cancelButton} type="button" className="btn" onClick={cancel}>Cancel fingerprinting</button>}
       <p ref={statusMessage} tabIndex={-1} role="status" aria-live="polite">{status}</p>
       <p aria-live="off">{heartbeat}</p>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert" className="refusal-lines">{error}</p>}
       {result && <div>
         <h2>Catalogue ready</h2>
         <p><strong>{okCount} {okCount === 1 ? "file" : "files"} fingerprinted, {skipped} skipped.</strong>{" "}
