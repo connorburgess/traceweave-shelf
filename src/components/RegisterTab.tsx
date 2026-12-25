@@ -22,7 +22,7 @@ import {
   describeStoredClaim,
   type ClaimedDateResult,
 } from "@/lib/claimed-date";
-import { runOfflineVerify } from "@/lib/wasm";
+import { runOfflineVerify } from "@/lib/page-load";
 import { ConcreteCard } from "./ConcreteCard";
 import { ArrowUpRightIcon } from "./Icons";
 import { LimitsBlock } from "./LimitsBlock";

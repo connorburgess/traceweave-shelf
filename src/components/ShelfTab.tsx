@@ -328,6 +328,8 @@ export function ShelfTab({
                 <img
                   src={item.src}
                   alt=""
+                  // Without this React adds a preload link, which would keep a stalled request alive (src/lib/page-load.ts).
+                  fetchPriority="low"
                   width={180}
                   height={180}
                 />

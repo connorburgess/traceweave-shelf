@@ -2,7 +2,7 @@ import type { LoaderObservation } from "./core-observation";
 import type { CompareBodyJson, CompareProfileId, CompareProfileSpec, VerificationResultJson } from "./types";
 
 export interface TraceweaveLoader {
-  loadTraceweave(source: string | Uint8Array, options?: {observer?: ((event: LoaderObservation) => void) | null}): Promise<TraceweaveWasmInstance>;
+  loadTraceweave(source: WebAssembly.Module, options?: {observer?: ((event: LoaderObservation) => void) | null}): Promise<TraceweaveWasmInstance>;
 }
 export interface TraceweaveWasmInstance {
   readonly observationCoverage?: "disabled" | "partial" | "incomplete";
@@ -283,8 +283,6 @@ def hash_blocks(blocks: list[bytes]) -> list[str]:
   },
 };
 
-let wasmPromise: Promise<TraceweaveWasmInstance> | null = null;
-
 export function getExtractionConfigJson(profileId: CompareProfileId): string {
   const spec = COMPARE_PROFILES[profileId];
   return (
@@ -316,22 +314,6 @@ export function getComparisonConfigJson(profileId: CompareProfileId): string {
   );
 }
 
-export async function getTraceweaveWasm(): Promise<TraceweaveWasmInstance> {
-  if (typeof window === "undefined") {
-    throw new Error("Traceweave WASM can only be loaded in the browser.");
-  }
-  if (!wasmPromise) {
-    wasmPromise = (async () => {
-      const loaderUrl = "/wasm/tw-wasm.js";
-      const mod = (await import(/* webpackIgnore: true */ loaderUrl)) as {
-        loadTraceweave: (url: string) => Promise<TraceweaveWasmInstance>;
-      };
-      return mod.loadTraceweave("/wasm/tw_wasm.wasm");
-    })();
-  }
-  return wasmPromise;
-}
-
 export interface OfflineCompareInput {
   profileId: CompareProfileId;
   referenceName: string;
@@ -358,7 +340,7 @@ export interface OfflineVerifyOutput {
   renderedText: string;
 }
 
-/** Pasted-text comparison on a loaded engine; shared by the main-thread wrapper and the worker. */
+/** Pasted-text comparison on a loaded engine; called by the text-compare worker. */
 export function compareTexts(tw: TraceweaveWasmInstance, input: OfflineCompareInput): OfflineCompareOutput {
   const extractCfg = getExtractionConfigJson(input.profileId);
   const compareCfg = getComparisonConfigJson(input.profileId);
@@ -383,7 +365,7 @@ export function compareTexts(tw: TraceweaveWasmInstance, input: OfflineCompareIn
   };
 }
 
-/** Registration verification on a loaded engine; shared by the main-thread wrapper and the worker. */
+/** Registration verification on a loaded engine; called by the verify worker and by runOfflineVerify in page-load.ts. */
 export function verifyBundle(tw: TraceweaveWasmInstance, params: OfflineVerifyInput): OfflineVerifyOutput {
   const twRef = tw.twRef({ bundleJson: params.bundleJson });
 
@@ -404,22 +386,4 @@ export function verifyBundle(tw: TraceweaveWasmInstance, params: OfflineVerifyIn
   const renderedText = tw.renderRegistration(req);
 
   return { twRef, verification, renderedText };
-}
-
-// Main-thread path, kept for Register and sample cards. Compare and Verify run
-// compareTexts/verifyBundle in workers under the shared job lease.
-export async function runOfflineCompare(
-  profileId: CompareProfileId,
-  referenceName: string,
-  referenceText: string,
-  candidateName: string,
-  candidateText: string,
-): Promise<OfflineCompareOutput> {
-  const tw = await getTraceweaveWasm();
-  return compareTexts(tw, { profileId, referenceName, referenceText, candidateName, candidateText });
-}
-
-export async function runOfflineVerify(params: OfflineVerifyInput): Promise<OfflineVerifyOutput> {
-  const tw = await getTraceweaveWasm();
-  return verifyBundle(tw, params);
 }

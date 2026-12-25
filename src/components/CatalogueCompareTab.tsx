@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { admitComparison, admitCandidateSourceMetadata, catalogueProfileFromTail, checkDocument, CONFIG_LIMIT, CATALOGUE_LIMIT, PROFILE_TAIL_BYTES, SHIPPED_COMPARISON_CONFIGS } from "@/lib/catalogue-compare";
+import { admitComparison, admitCandidateSourceMetadata, catalogueProfileFromTail, checkDocument, configHref, CONFIG_LIMIT, CATALOGUE_LIMIT, PROFILE_TAIL_BYTES, SHIPPED_COMPARISON_CONFIGS } from "@/lib/catalogue-compare";
 import type { CatalogueProfile, CompareFiles, CatalogueComparisonResult } from "@/lib/catalogue-compare";
 import { afterRefusedSources, displayFilename } from "@/lib/fingerprint";
 import { outcomeWords, rejectionHint } from "@/lib/report-summary";
@@ -10,6 +10,7 @@ type DocumentKey = "reference"|"candidate"|"comparisonConfig"|"extractionConfig"
 type Refusal = {message:string;names:string[];count:number};
 import type { CoreJobLease } from "@/lib/core-job";
 import { useCoreJob } from "@/lib/use-core-job";
+import { engineWorker } from "@/lib/page-load";
 import { DraftBadge, MatchingNote } from "./MatchingNote";
 /** The refusal names the file still selected, so the button is not described by that file twice. */
 const describedBy = (id:string,refused:boolean,kept:boolean) => refused?kept?`${id}-error`:`${id}-selection ${id}-error`:`${id}-selection`;
@@ -25,25 +26,15 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   const [refusals,setRefusals]=useState<Partial<Record<DocumentKey|"sources",Refusal>>>({});
   // K1: the reference catalogue's profile picks Shelf's shipped comparison configuration, if there is one.
   const [profile,setProfile]=useState<CatalogueProfile>({state:"none"});
-  const [shippedConfig,setShippedConfig]=useState<File|null>(null);
-  const [shippedConfigError,setShippedConfigError]=useState(false);
   const profileRequest=useRef(0);
   useEffect(()=>()=>{profileRequest.current++;},[]);
-  function resetProfile(){profileRequest.current++;setProfile({state:"none"});setShippedConfig(null);setShippedConfigError(false);}
+  function resetProfile(){profileRequest.current++;setProfile({state:"none"});}
   async function detectProfile(file:File){
     const request=++profileRequest.current;
     let found:CatalogueProfile={state:"unknown"};
     try{found=catalogueProfileFromTail(await file.slice(Math.max(0,file.size-PROFILE_TAIL_BYTES)).text());}catch{found={state:"unknown"};}
     if(request!==profileRequest.current)return;
     setProfile(found);
-    if(found.state!=="known"||!found.shippedConfig)return;
-    try{
-      const response=await fetch(found.shippedConfig);
-      if(!response.ok)throw new Error("unavailable");
-      const bytes=await response.arrayBuffer();
-      if(request!==profileRequest.current)return;
-      setShippedConfig(new File([bytes],"comparison-config.json",{type:"application/json"}));
-    }catch{if(request===profileRequest.current)setShippedConfigError(true);}
   }
   function invalidate() {stop();setResult(null);setError("");setStatus("Inputs changed. Run a new comparison.");}
   /** The selection did not change, so its result, downloads and status stay too. */
@@ -71,15 +62,16 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
     setSelection(s=>({...s,sources:files}));
   }
   const ownConfig=selection.comparisonConfig;
-  const comparisonConfig=ownConfig??shippedConfig;
-  const unavailable=profile.state==="known"&&!profile.shippedConfig&&!ownConfig;
+  const shippedConfig=profile.state==="known"?profile.shippedConfig:null;
+  const unavailable=profile.state==="known"&&!shippedConfig&&!ownConfig;
   function start() {
     if(busy)return;setResult(null);setError("");
     if(unavailable){setError(`Comparison for ${profile.label} catalogues isn’t available in Shelf yet. Shelf only has a comparison configuration for Go so far.`);setStatus("Comparison not started.");return;}
+    const comparisonConfig=ownConfig??(shippedConfig===null?null:new File([shippedConfig],"comparison-config.json",{type:"application/json"}));
     const files={...selection,comparisonConfig,sources:[...selection.sources]};
     try {
       admitComparison(files);setStatus("Starting catalogue comparison…");
-      run<CatalogueComparisonResult>(()=>new Worker(new URL("../workers/catalogue-compare.worker.ts",import.meta.url),{type:"module"}),files,value=>{
+      run<CatalogueComparisonResult>(()=>engineWorker("catalogue-compare"),files,value=>{
         setResult(value);setStatus(value.status==="rejected"?"Engine rejected the comparison. The report records that rejection.":"Report ready. Inspect outcomes before using it.");
       },message=>{setError(message);setStatus("Comparison failed; no output available.");});
     }catch(err){setError(err instanceof Error?err.message:"Comparison refused.");setStatus("Comparison refused.");}
@@ -138,7 +130,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
   /** With no custom configuration, Shelf falls back to the one it ships for the reference profile, if any. */
   function configAfterRefusal(){
     if(profile.state==="none")return "Unless you choose another file, Shelf will use its own configuration if it has one for the reference catalogue\u2019s profile.";
-    if(profile.state==="known"&&profile.shippedConfig&&!shippedConfigError)return `Shelf\u2019s comparison configuration for ${profile.label} will be used unless you choose another file.`;
+    if(profile.state==="known"&&profile.shippedConfig)return `Shelf\u2019s comparison configuration for ${profile.label} will be used unless you choose another file.`;
     return "Shelf has no configuration to use instead, so choose another file before comparing.";
   }
   function configNote(){
@@ -146,9 +138,8 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
     if(profile.state==="none")return <p className="field-hint">Shelf picks the comparison configuration from the reference catalogue&rsquo;s profile. Today it has one for Go only.</p>;
     if(profile.state==="unknown")return <p>Shelf couldn&rsquo;t read the profile of this reference catalogue, so it can&rsquo;t pick a comparison configuration. Add one under &ldquo;Advanced&rdquo; below.</p>;
     if(!profile.shippedConfig)return <p role="note" className="catalogue-unavailable"><strong>Comparison for {profile.label} catalogues isn&rsquo;t available in Shelf yet.</strong>{" "}Shelf only has a comparison configuration for Go so far. If you have a comparison configuration made for this profile, add it under &ldquo;Advanced&rdquo; below.</p>;
-    if(shippedConfigError)return <p>Shelf couldn&rsquo;t load its comparison configuration for {profile.label}. Reload the page, or add one under &ldquo;Advanced&rdquo; below.</p>;
-    return <p>Using Shelf&rsquo;s comparison configuration for {profile.label}, picked from the reference catalogue{shippedConfig?"":" (loading…)"}.{" "}
-      <a href={profile.shippedConfig} download="comparison-config.json">Download it</a> to keep with the report.</p>;
+    return <p>Using Shelf&rsquo;s comparison configuration for {profile.label}, picked from the reference catalogue.{" "}
+      <a href={configHref(profile.shippedConfig)} download="comparison-config.json">Download it</a> to keep with the report.</p>;
   }
   const summary=result?.summary;
   return <section aria-labelledby="catalogue-comparison-title">
@@ -176,7 +167,7 @@ export function CatalogueCompareTab({lease}:{lease:CoreJobLease}) {
       <details className="verification-details" style={{ marginBottom: "1rem" }}>
         <summary>Advanced: use your own comparison configuration</summary>
         <p className="field-hint">Replaces the one Shelf picks. Fingerprint&rsquo;s &ldquo;exact configuration&rdquo; file is the extraction configuration, not a comparison configuration. Shelf&rsquo;s Go one:{" "}
-          <a href={GO_CONFIG} download="comparison-config.json">download the comparison configuration (Go)</a>.</p>
+          <a href={configHref(GO_CONFIG)} download="comparison-config.json">download the comparison configuration (Go)</a>.</p>
         {field("comparisonConfig","Comparison configuration (exact bytes)")}
       </details>
       <p className="field-hint">Files are used exactly as given and compared in this browser; nothing is stored. A configuration that needs a suppression catalogue is rejected here. Downloads may reveal filenames, digests, spans and fingerprints, so check them before sharing.</p>

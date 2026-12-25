@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import { engineOracle } from '../support/engine-oracle.mjs';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 
 const root = process.cwd();
 const NORMAL = path.join(root, 'out'), TEST = path.resolve(root, process.env.CORE_COLLECTOR_BUILD_DIR || 'out-test-collector');
@@ -78,7 +79,7 @@ const combined = (reference, sources) => [...sizes([reference, extraction, ...so
 assert.equal(combined(largeReference, largestSources), INPUT_LIMIT, 'the largest job fills the combined limit');
 
 // ---- Server and browser ----
-let holdWasm = false; const held = [], requests = [];
+const requests = [];
 async function serve(dir) {
   const server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
@@ -87,7 +88,6 @@ async function serve(dir) {
     if (!file.startsWith(dir + path.sep) || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
     const type = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.html': 'text/html' }[path.extname(file)] ?? 'application/octet-stream';
     res.setHeader('Content-Type', type);
-    if (holdWasm && pathname === '/wasm/tw_wasm.wasm') { held.push(() => res.end(fs.readFileSync(file))); return; }
     res.end(fs.readFileSync(file));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -119,6 +119,7 @@ try {
     const call = (m, p) => send(m, p, sessionId);
     for (const domain of ['Page', 'Runtime', 'Network']) await call(domain + '.enable');
     await call('Page.bringToFront');
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_JOBS });
     if (before) await call('Page.addScriptToEvaluateOnNewDocument', { source: before });
     const evaluate = async (expression) => { const r = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(JSON.stringify(r.exceptionDetails)); return r.result.value; };
     const wait = async (expression) => { for (let i = 0; i < 600; i++) { if (await evaluate(expression)) return; if (await evaluate(`!!document.querySelector('[role="alert"]')`)) break; await delay(50); } throw Error('Not reached: ' + expression + '\n' + await evaluate('document.body.innerText')); };
@@ -139,12 +140,12 @@ try {
     };
     const START = 'Compare catalogue inputs', CANCEL = 'Cancel catalogue comparison', done = `!!${button('Download report')}`;
     const digest = () => evaluate(`Array.from(document.querySelectorAll('p.mono')).map(p=>p.textContent).find(t=>t.startsWith('bodySha256'))`);
-    return { evaluate, wait, press, choose, digest, button, START, CANCEL, done };
+    return { evaluate, jobs: jobHold(evaluate), wait, press, choose, digest, button, START, CANCEL, done };
   }
 
   // ---- The test build ----
   const page = await open(testSite.origin);
-  const { evaluate, wait, press, choose, button, START, CANCEL, done } = page;
+  const { evaluate, jobs, wait, press, choose, button, START, CANCEL, done } = page;
   const stored = () => evaluate(`(async()=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage),document.cookie,(await indexedDB.databases()).map(d=>d.name)]))()`);
   const storedBefore = await stored();
   let job = 0;
@@ -205,15 +206,14 @@ try {
     checkMemory(events);
     assert.equal(await evaluate(done), false, 'a cancelled job shows no report');
 
-    // Cancel in an early phase, from the keyboard, while the engine is still loading.
-    holdWasm = true; await press(START);
-    await wait(`window.${GLOBAL}.events.some(e=>e.operationId===${job + 1}&&e.stage==='assets')&&!!${button(CANCEL)}`);
-    for (let i = 0; i < 100 && !held.length; i++) await delay(50);
-    assert(held.length, 'the engine request is being held');
+    // Cancel before the worker has read anything, from the keyboard.
+    await jobs.hold(); await press(START);
+    await wait(`!!${button(CANCEL)}`);
+    assert(await jobs.held(), 'the job is running');
     await press(CANCEL);
     events = await record();
-    assert.deepEqual(phases(events), ['worker assets start', ...CANCELLED]);
-    holdWasm = false; for (const release of held.splice(0)) release();
+    assert.deepEqual(phases(events), CANCELLED);
+    await jobs.release();
     await delay(200);
     assert.equal(await evaluate(`window.${GLOBAL}.events.at(-1).stage`), 'ready', 'nothing is recorded after the job ended');
     assert.equal(await evaluate(`!!${button(CANCEL)}`), false); assert.equal(await evaluate(`${button(START)}.disabled`), false);
@@ -236,9 +236,9 @@ try {
   await normal.choose(smallReference, smallSources);
   await normal.press(normal.START); await normal.wait(normal.done);
   assert.equal(await normal.digest(), summary.digest, 'both builds give the same report');
-  holdWasm = true; await normal.press(normal.START); await normal.wait(`!!${normal.button(normal.CANCEL)}`);
+  await normal.jobs.hold(); await normal.press(normal.START); await normal.wait(`!!${normal.button(normal.CANCEL)}`);
   await normal.press(normal.CANCEL); await normal.wait(`!${normal.button(normal.CANCEL)}`);
-  holdWasm = false; for (const release of held.splice(0)) release();
+  await normal.jobs.release();
   const probe = await normal.evaluate('window.__probe');
   assert.deepEqual(probe.asked, [false, false], 'the page never asks its worker to record');
   assert(probe.messages > 0); assert.equal(probe.observations, 0, 'a worker told to record still sends no record');

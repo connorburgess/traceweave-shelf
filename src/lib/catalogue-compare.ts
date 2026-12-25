@@ -1,7 +1,7 @@
 import { observeCall } from "./core-observation";
 import type { CoreObservation } from "./core-observation";
 import type { TraceweaveWasmInstance } from "./wasm";
-import { COMPARE_PROFILES } from "./wasm";
+import { COMPARE_PROFILES, getComparisonConfigJson } from "./wasm";
 import { EXTENSIONS, displayFilename, isSourceName } from "./fingerprint";
 import { FILE_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, READ_CHUNK, SOURCE_LIMIT, CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, requireDocument, checkDocument, sourceFrameBytes, checkCombined } from "./core-admission";
 export { CATALOGUE_LIMIT, CONFIG_LIMIT, ENTRY_LIMIT, checkDocument } from "./core-admission";
@@ -27,10 +27,16 @@ export interface CatalogueComparisonResult {
   summary?: ReportSummary;
   candidateCatalogue?: Uint8Array;
 }
-/** Comparison configurations Shelf ships, by catalogue profile id (the engine's profile name). */
+/**
+ * Exact text of the comparison configurations Shelf ships, by catalogue profile id (the engine's profile name).
+ * Part of the page, so using or downloading one is not a request. tests/catalogue-summary/check.mjs
+ * checks that the Go one is byte for byte public/testing-fixtures/config/comparison-config.json.
+ */
 export const SHIPPED_COMPARISON_CONFIGS: Readonly<Record<string, string>> = {
-  "go-tokens": "/testing-fixtures/config/comparison-config.json",
+  "go-tokens": getComparisonConfigJson("go-tokens"),
 };
+/** A link target that already holds the configuration, for a download link. */
+export const configHref = (text: string) => "data:application/json;charset=utf-8," + encodeURIComponent(text);
 export type CatalogueProfile =
   | { state: "none" }
   | { state: "unknown" }

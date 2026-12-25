@@ -18,8 +18,8 @@ export function checkComponents({root,tmp,load,compile,CoreJobLease,lifetime=nul
   class FakeWorker{onmessage=null;onerror=null;terminated=0;constructor(){workers.push(this);}postMessage(){}terminate(){this.terminated++;}}
   class FakeURL extends URL{static createObjectURL(blob){lastBlob=blob;return 'blob:unit';}static revokeObjectURL(){}}
   class FakeBlob{constructor(parts){this.bytes=parts[0];}}
-  const context={Error,exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:p==='./MatchingNote.cjs'?{MatchingNote:()=>null,DraftBadge:()=>null}:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),Worker:FakeWorker,URL:FakeURL,Blob:FakeBlob,TextEncoder,document:{createElement:()=>({click(){downloads++;saved.push({name:this.download,blob:lastBlob});}})},...clock};
-  vm.runInNewContext(compile('components/'+name+'.tsx').replaceAll('import.meta.url',JSON.stringify('file:///mock-component.tsx')),context);
+  const context={Error,exports:{},require:p=>p==='react'?React:p==='react/jsx-runtime'?{jsx:(tag,props)=>({tag,props}),jsxs:(tag,props)=>({tag,props})}:p==='@/lib/use-core-job'?hook.exports:p==='@/lib/page-load'?{engineWorker:()=>new FakeWorker()}:p==='./MatchingNote.cjs'?{MatchingNote:()=>null,DraftBadge:()=>null}:load(path.join(tmp,'lib',p.replace('@/lib/','')+'.cjs')),URL:FakeURL,Blob:FakeBlob,TextEncoder,document:{createElement:()=>({click(){downloads++;saved.push({name:this.download,blob:lastBlob});}})},...clock};
+  vm.runInNewContext(compile('components/'+name+'.tsx'),context);
   const lease=new CoreJobLease();let tree;
   const render=()=>{cursor=0;tree=context.exports[name]({lease});const pending=effects;effects=[];pending.forEach(fn=>fn());};
   function flatten(n){return Array.isArray(n)?n.flatMap(flatten):n&&typeof n==='object'?[n,...flatten(n.props?.children)]:[];}

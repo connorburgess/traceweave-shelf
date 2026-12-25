@@ -22,7 +22,7 @@ Traceweave is experimental. Formats and results may change as the specification 
 - Your signing keys, cards, trusted-key list and settings are kept in this browser's local storage. Private signing keys are stored there **unencrypted**. Clearing your browser data deletes them.
 - Cards keep pasted and sample text, but not the bytes of files you registered. A card's title starts as the file's name without its extension. You can edit it before you register. It is included in backups and exported badges.
 - Backups are plain JSON files that include your **private signing keys unencrypted** and any pasted text kept on your cards. Store them like a password. Importing a backup replaces the cards, keys, trusted keys and look-back setting in this browser. Shelf shows a review first, so export your current data if you want to keep it.
-- The page and its engine must load over the network before Shelf can work.
+- The page and its engine load over the network once, when you open Shelf. The line under the header says when that is done. After that Shelf makes no network requests of its own until you close or reload the page; links you follow, such as the documentation, open as usual.
 - Size limits: 16 MiB per registered file, 1 MiB of pasted text, 1 MiB per fingerprinted source file (up to 32 files, 8 MiB in total), and 4 MiB per catalogue or report.
 
 ## What a result does and does not show

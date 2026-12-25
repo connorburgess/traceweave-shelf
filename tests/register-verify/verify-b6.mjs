@@ -222,11 +222,11 @@ try {
       window: { location: { search } },
       process: { env: { NODE_ENV: 'production' } },
       ...clock,
-      Worker: FakeWorker,
       require: (p) => {
         if (p === 'react') return react;
         if (p === 'react/jsx-runtime') return jsx;
         if (p === '@/lib/use-core-job') return hook.exports;
+        if (p === '@/lib/page-load') return { engineWorker: () => new FakeWorker() };
         if (p === './Icons.cjs' || p === './Icons') return { ArrowUpRightIcon: () => null };
         if (p === './LimitsBlock.cjs' || p === './LimitsBlock') return { LimitsBlock: () => null };
         if (p.startsWith('@/lib/')) return lib(p.replace('@/lib/', ''));

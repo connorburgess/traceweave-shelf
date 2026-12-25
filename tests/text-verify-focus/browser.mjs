@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import { artifact, publicTestKey } from '../register-verify/fixture.mjs';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 
 const load = createRequire(import.meta.url);
 const root = process.cwd();
@@ -34,17 +35,12 @@ const original = write('note.txt', artifact);
 const different = write('different.txt', 'Different made-up text.\n');
 const tooLargeRecord = write('large.bundle.json', Buffer.alloc(4 * 1024 * 1024 + 1, 0x20));
 
-let assets = 'serve';
-const held = [];
-const wasmFile = path.join(outDir, 'wasm/tw_wasm.wasm');
-const settleHeld = (ok) => { for (const res of held.splice(0)) if (!res.destroyed) { if (ok) res.end(fs.readFileSync(wasmFile)); else res.writeHead(503).end(); } };
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const route = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   const file = path.resolve(outDir, '.' + (route === '/' ? '/index.html' : route));
   if (!file.startsWith(outDir + path.sep) || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
   res.setHeader('Content-Type', types[path.extname(file)] ?? 'application/octet-stream');
-  if (assets === 'hold' && route === '/wasm/tw_wasm.wasm') { held.push(res); return; }
   res.end(fs.readFileSync(file));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -96,6 +92,8 @@ try {
   await width(1280);
   // The public test key only; the page may not make a new one.
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `if(location.origin===${JSON.stringify(origin)}){crypto.subtle.generateKey=()=>{throw Error('TEST: new key generation forbidden')};localStorage.setItem('tw_shelf_keys_v1',${JSON.stringify(JSON.stringify([testKey]))});}` });
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_JOBS });
+  const jobs = jobHold(evaluate);
   await call('Page.navigate', { url: origin });
   await wait(`document.readyState==='complete'&&document.querySelectorAll('[role="tab"]').length>0`);
   await delay(800);
@@ -113,7 +111,7 @@ try {
   };
   const check = async (name, fn) => {
     try { await fn(); passed.push(name); } catch (error) { failures.push(`${name}: ${error.message.split('\n').filter(Boolean).slice(0, 6).join(' ')}`); }
-    assets = 'serve'; settleHeld(false); await delay(50);
+    await jobs.release(false); await delay(50);
     await evaluate(`(()=>{const c=Array.from(${PANEL}.querySelectorAll('button')).find(b=>/^Cancel /.test(b.textContent)&&!b.hidden);c?.click();document.activeElement.blur();})()`);
   };
   /** What holds focus: "lost" is the page body, or a control that is disabled or no longer shown. */
@@ -139,11 +137,10 @@ try {
   ];
   const [compare, verify] = flows;
   const startHeld = async (flow) => {
-    assets = 'hold'; await focus(button(flow.start)); await press('Enter');
-    for (let i = 0; i < 100 && !held.length; i++) await delay(50);
-    assert(held.length, 'the job is waiting for the engine');
+    await jobs.hold(); await focus(button(flow.start)); await press('Enter');
+    assert(await jobs.held(), 'the job is running');
   };
-  const finish = async (flow, ok = true) => { assets = 'serve'; settleHeld(ok); await wait(`!!${button(flow.start)}&&!${button(flow.start)}.disabled`); await delay(100); await settle(); };
+  const finish = async (flow, ok = true) => { await jobs.release(ok); await wait(`!!${button(flow.start)}&&!${button(flow.start)}.disabled`); await delay(100); await settle(); };
 
   for (const flow of flows) {
     await open(flow.panel); await flow.prepare();
@@ -220,7 +217,7 @@ try {
   });
   await check('Verify registration: focus on Cancel through the second check after a file mismatch', async () => {
     await select(ORIGINAL, [different]); await wait(`!!${button('Clear original file')}`);
-    await startHeld(verify); await focus(button(verify.cancel)); assets = 'serve'; settleHeld(true);
+    await startHeld(verify); await focus(button(verify.cancel)); await jobs.release(true);
     await wait(`${PANEL}.innerText.includes('does not match this registration.')`); await settle();
     assert.equal(await place(), 'status'); assert.equal(await statusText(), verify.done);
     await evaluate(`${button('Clear original file')}.click()`); await settle(); assert.equal(await statusText(), '', 'no "finished" once the result is gone');
@@ -276,9 +273,9 @@ try {
   if (!await cardCount()) throw Error('no card for the Shelf list');
   await open(verify.panel);
   await check('Verify registration: focus after picking a card from the Shelf list', async () => {
-    assets = 'hold'; await focus(`document.querySelector('#verify-shelf-select')`);
+    await jobs.hold(); await focus(`document.querySelector('#verify-shelf-select')`);
     await evaluate(`(()=>{const s=document.querySelector('#verify-shelf-select');s.value=s.options[1].value;s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
-    for (let i = 0; i < 100 && !held.length; i++) await delay(50);
+    assert(await jobs.held(), 'the job is running');
     await settle(); assert.equal(await place(), 'status'); await finish(verify); assert.equal(await place(), 'status');
   });
 

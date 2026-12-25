@@ -5,22 +5,18 @@ import http from 'node:http';
 import cp from 'node:child_process';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import { HOLD_JOBS, jobHold } from '../support/hold-jobs.mjs';
 const root=process.cwd(),evidence=process.env.TESTING_PAGE_EVIDENCE_DIR;
 function retain(name,data){if(evidence){fs.mkdirSync(evidence,{recursive:true});fs.writeFileSync(path.join(evidence,name),JSON.stringify(data,null,2)+'\n');}}
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shelf-testing-browser-')),download=path.join(tmp,'downloads');fs.mkdirSync(download);
 const fixture=path.join(root,'public/testing-fixtures'),recipes=JSON.parse(fs.readFileSync(fixture+'/recipes.json')),expected=JSON.parse(fs.readFileSync(fixture+'/expected.json'));
 const requests=[];
-let failWasm=false,holdRecipe=null;const heldRecipes=[];
-let holdWasm=false; const held=[];
 let diagnostic=()=>({requests});
 const server=http.createServer((req,res)=>{
  const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
  const file=path.resolve(root,'out','.'+(pathname==='/'?'/index.html':pathname));
  if(!file.startsWith(path.join(root,'out')+path.sep)){res.writeHead(403).end();return;}
  requests.push(pathname);
- if(holdRecipe&&pathname.startsWith(`/testing-fixtures/inputs/${holdRecipe}/`)){heldRecipes.push({res,pathname});return;}
- if (holdWasm && pathname==='/wasm/tw_wasm.wasm') {held.push(res);return;}
- if (failWasm && pathname==='/wasm/tw_wasm.wasm') {res.writeHead(503).end();return;}
  if(!fs.existsSync(file)){res.writeHead(404).end();return;}
  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.wasm')?'application/wasm':file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.png')?'image/png':file.endsWith('.jpg')?'image/jpeg':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');res.end(fs.readFileSync(file));
 });
@@ -58,6 +54,7 @@ try {
  await call('Page.enable');await call('Runtime.enable');await call('Page.bringToFront');
  await call('Network.enable');
  await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:download,eventsEnabled:true});
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:HOLD_JOBS});const jobs=jobHold(evaluate);
  await call('Page.navigate',{url:origin});
  await wait(`document.readyState==='complete'`);await delay(1000);
  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='How matching works').focus()`);await key('Enter');
@@ -101,18 +98,14 @@ try {
  await delay(300);if(evidence){const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(evidence,'mobile-d4-dark.png'),Buffer.from(shot.data,'base64'));}
  await call('Emulation.setDeviceMetricsOverride',{width:1280,height:1000,deviceScaleFactor:1,mobile:false});
  // React textarea edit triggers live update; expectation no longer applies.
- holdWasm=true
+ await jobs.hold();
  await evaluate(`(()=>{const t=document.querySelector('#testing-copy');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${JSON.stringify('type Other struct { Flag bool }\n')});t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
  // Settle with keyboard focus on Cancel, then press Enter just too late.
- for(let i=0;i<150&&!held.length;i++)await delay(100)
- assert(held.length)
+ assert(await jobs.held())
  await assertCancel(true)
  await button('Cancel live comparison')
  const customCopy=await evaluate("document.querySelector('#testing-copy').value")
- holdWasm=false
- for(const response of held.splice(0)){
-  if(!response.destroyed)response.setHeader('Content-Type','application/wasm').end(fs.readFileSync(root+'/out/wasm/tw_wasm.wasm'))
- }
+ await jobs.release()
  await wait(`document.body.innerText.includes('Edited/custom inputs: no retained native expectation applies.')`);
  await assertCancel(false)
  assert(await evaluate("document.activeElement.matches('[role=status]')"))
@@ -122,16 +115,16 @@ try {
  assert.equal(await evaluate(`document.querySelectorAll('pre img,pre script').length`),0);
  // Instrument and retain real worker callbacks for stale-message injection.
  await evaluate(`(()=>{const W=window.Worker;window.__jobs=[];window.Worker=class extends W{constructor(...args){super(...args);window.__jobs.push(this)}};window.__reads=0;const read=File.prototype.arrayBuffer;File.prototype.arrayBuffer=function(...args){window.__reads++;return read.apply(this,args)}})()`);
- holdWasm=true;await choosePending('D1');
+ await jobs.hold();await choosePending('D1');
  async function choosePending(id){const c=recipes.cases.find(x=>x.id===id);await button(c.kind==='control'?c.name:`${c.id} · ${c.name}`);await key('Enter');}
- for(let i=0;i<100&&!held.length;i++)await delay(50);assert(held.length);
+ assert(await jobs.held());
  await evaluate(`window.__saved=window.__jobs.at(-1).onmessage`);
  await assertCancel(true)
  await button('Cancel live comparison');await key('Enter');await wait(`document.body.innerText.includes('Cancelled.')`);
  await assertCancel(false)
  assert(await evaluate("document.activeElement.matches('[role=status]')"))
  await evaluate(`window.__saved({data:{error:'STALE ERROR'}})`);
- holdWasm=false;for(const r of held)if(!r.destroyed)r.end(fs.readFileSync(root+'/out/wasm/tw_wasm.wasm'));
+ await jobs.release();
  await delay(300);assert.equal(await evaluate(`document.body.innerText.includes('STALE ERROR')`),false);assert.equal(await evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download live body')`),false);
  await assertCancel(false)
  // Select/drop refusal before reading; a valid dropped source updates live.
@@ -144,10 +137,9 @@ try {
  const dropped=fs.readFileSync(fixture+'/inputs/D5/transformed.go','utf8');
  await evaluate(`(()=>{const dt=new DataTransfer();dt.items.add(new File([${JSON.stringify(dropped)}],'dropped.go'));document.querySelector('#testing-copy').parentElement.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:dt}));})()`);
  await wait(`document.body.innerText.includes('Edited/custom inputs: no retained native expectation applies.')`);
- failWasm=true;await choosePending('D2');await wait(`!!document.querySelector('[role="alert"]')`);failWasm=false;await choose('D2');
- // WEB4-P1: real late fixture responses must never undo cancellation.
- const awaitRecipe=async()=>{for(let i=0;i<100&&heldRecipes.length<2;i++)await delay(30);assert.equal(heldRecipes.length,2);};
- const releaseRecipe=(failure=false)=>{holdRecipe=null;for(const {res,pathname}of heldRecipes.splice(0)){if(!res.destroyed){if(failure)res.writeHead(503).end();else res.end(fs.readFileSync(path.resolve(root,'out','.'+pathname)));}}};
+ await jobs.breakJobs();await choosePending('D2');await wait(`!!document.querySelector('[role="alert"]')`);await jobs.release();await choose('D2');
+ // Choosing an example is immediate: its files are part of the page. Cancel, a newer choice and leaving
+ // the tab during the short pause before the comparison must all leave no stale result or extra job.
  const hasDownload=()=>evaluate(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Download live body')`);
  const cancelRecipe=async()=>{
   await assertCancel(true)
@@ -158,32 +150,20 @@ try {
   await delay(1500);assert((await evaluate(`document.querySelector('[role="status"]').textContent`)).includes('Cancelled.'));assert.equal(await hasDownload(),false);assert.equal(await evaluate('window.__jobs.length'),count);assert.equal(await evaluate(`document.querySelector('#testing-copy').disabled`),false);assert.equal(await evaluate(`!!document.querySelector('[role="alert"]')`),false);
   await assertCancel(false)
  };
- let beforeJobs=await evaluate('window.__jobs.length');holdRecipe='D2';await choosePending('D2');await awaitRecipe();await cancelRecipe();releaseRecipe();await stayedCancelled(beforeJobs);await choose('D2');
- // Ignore AbortSignal only at this fixture-fetch test seam. Actual HTTP responses
- // still arrive late. A no-op abort seam also leaves signal.aborted false,
- // so cancellation safety must come from operation generation/active guards.
- await evaluate(`(()=>{const A=window.AbortController;window.AbortController=class extends A{abort(){}};const native=window.fetch.bind(window);window.fetch=(input,init)=>String(input).startsWith('/testing-fixtures/')?native(input,{...init,signal:undefined}):native(input,init);})()`);
- const savedCopy=await evaluate(`document.querySelector('#testing-copy').value`);
- beforeJobs=await evaluate('window.__jobs.length');holdRecipe='D3';await choosePending('D3');await awaitRecipe();await cancelRecipe();releaseRecipe();await stayedCancelled(beforeJobs);assert.equal(await evaluate(`document.querySelector('#testing-copy').value`),savedCopy);
+ let beforeJobs=await evaluate('window.__jobs.length');await choosePending('D2');await cancelRecipe();await stayedCancelled(beforeJobs);await choose('D2');
+ await choosePending('D3');await cancelRecipe();
  // An explicit edit can resume using the already loaded fixed configuration.
  await evaluate(`(()=>{const t=document.querySelector('#testing-copy');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${JSON.stringify('type Edited struct { Flag bool }\n')});t.dispatchEvent(new Event('input',{bubbles:true}));})()`);await wait(`document.body.innerText.includes('Edited/custom inputs: no retained native expectation applies.')`);
- beforeJobs=await evaluate('window.__jobs.length');holdRecipe='D4';await choosePending('D4');await awaitRecipe();await cancelRecipe();releaseRecipe(true);await stayedCancelled(beforeJobs);
- // A newer selection supersedes old success/failure completions without changing
- // its editors, status, result, download or worker count.
- for(const failure of [false,true]){
-  holdRecipe='D2';await choosePending('D2');await awaitRecipe();await choose('D5');const count=await evaluate('window.__jobs.length'),copyBefore=await evaluate(`document.querySelector('#testing-copy').value`);releaseRecipe(failure);await delay(900);assert.equal(await evaluate('window.__jobs.length'),count);assert.equal(await evaluate(`document.querySelector('#testing-copy').value`),copyBefore);assert(await hasDownload());assert.equal(await evaluate(`document.querySelector('[role="status"]').textContent`),'Live browser result updated.');assert.equal(await evaluate(`!!document.querySelector('[role="alert"]')`),false);assert((await evaluate('document.body.innerText')).includes('native body digest reproduced'));assert((await evaluate('document.body.innerText')).includes('D5 · Unrelated replacement'));
- }
- // Unmount/remount while the initial recipe is pending, then cancel the new load
- // before any config is available. Neither old load may resurrect the component.
- // Leaving the tab keeps it mounted but hidden: a recipe still loading finishes while hidden, and no
- // live comparison starts until the tab is shown again, when it runs once for the loaded recipe.
- holdRecipe='D2';await choosePending('D2');await awaitRecipe();await button('Replay report');await key('Enter');releaseRecipe();await delay(300);
+ // A newer choice within the pause replaces the older one: one job, for the newer example.
+ beforeJobs=await evaluate('window.__jobs.length');await evaluate(`(()=>{const pick=id=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent.startsWith(id+' · ')).click();pick('D2');pick('D5');})()`);await wait(`document.body.innerText.includes('native body digest reproduced')&&document.body.innerText.includes('D5 · Unrelated replacement')`);assert.equal(await evaluate('window.__jobs.length'),beforeJobs+1);
+ // Leaving the tab keeps it mounted but hidden: no live comparison starts until the tab is shown again,
+ // when it runs once for the chosen example.
+ await choosePending('D2');await evaluate(`document.querySelector('#tab-report-replay').click()`);
  const hiddenJobs=await evaluate('window.__jobs.length');await delay(1000);assert.equal(await evaluate('window.__jobs.length'),hiddenJobs,'no live job while the tab is hidden');
  await button('How matching works');await key('Enter');await wait(`document.body.innerText.includes('native body digest reproduced')`);assert.equal(await evaluate('window.__jobs.length'),hiddenJobs+1,'one live job once shown');
- holdRecipe='D1';await choosePending('D1');await awaitRecipe();beforeJobs=await evaluate('window.__jobs.length');await cancelRecipe();releaseRecipe();await stayedCancelled(beforeJobs);assert((await evaluate(`document.querySelector('[role="status"]').textContent`)).includes('Existing editor bytes retained'));await choose('D1');
  // Same-turn selection/cancel also covers cancellation before an effect starts.
  beforeJobs=await evaluate('window.__jobs.length');await evaluate(`(()=>{const buttons=Array.from(document.querySelectorAll('button'));buttons.find(b=>b.textContent==='D2 · Rename identifiers').click();buttons.find(b=>b.textContent==='Cancel live comparison').click();})()`);await stayedCancelled(beforeJobs);await choose('D1');
- retain('recipe-load-regressions.json',{sameTurnSelectCancel:true,realFetchCancelLateSuccess:true,nonAbortableCancelLateSuccess:true,nonAbortableCancelLateFailure:true,explicitEditResumesLoadedConfig:true,newSelectionSupersedesLateSuccessAndFailure:true,unmountAndInitialLoadCancel:true,explicitRetryRecovers:true});
+ retain('recipe-choice-regressions.json',{cancelInPause:true,explicitEditResumes:true,newerChoiceReplacesOlder:true,hiddenTabStartsNothing:true,sameTurnSelectCancel:true});
  // WEB4-G1: a new synthetic dropped source, then real current-input operations.
  const currentSource='func alpha(a int) int {\n\t// alpha comment\n\treturn a + 1\n}\nfunc beta() string { return "alpha" }\n';
  const setValue=async(selector,value)=>evaluate(`(()=>{const t=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(t.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(t,${JSON.stringify(value)});t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -204,10 +184,10 @@ try {
  await operation('Insert tokens at evasion interval','evasion');assert((await bindDownload('evasion')).includes('break ;'));assert((await evaluate('document.body.innerText')).includes('Edited/custom inputs: no retained native expectation applies.'));
  const beforeRefusal=await evaluate(`document.querySelector('#testing-copy').value`);await setValue('#rename-from','absent');await button('Rename current identifiers');await key('Enter');await wait(`document.body.innerText.includes('Identifier not found')`);assert.equal(await evaluate(`document.querySelector('#testing-copy').value`),beforeRefusal);assert.equal(await hasDownload(),false);
  // Named-operation workers obey the same cancellation and late-result guards.
- await choose('D1');holdWasm=true;const heldCount=held.length;await button('Reformat current input');await key('Enter');for(let i=0;i<100&&held.length===heldCount;i++)await delay(30);assert(held.length>heldCount);await evaluate(`window.__operationSaved=window.__jobs.at(-1).onmessage`);await cancelRecipe();holdWasm=false;for(const r of held)if(!r.destroyed)r.end(fs.readFileSync(root+'/out/wasm/tw_wasm.wasm'));await evaluate(`window.__operationSaved({data:{operationOutput:'STALE OPERATION'}})`);await delay(600);assert.equal(await hasDownload(),false);assert.notEqual(await evaluate(`document.querySelector('#testing-copy').value`),'STALE OPERATION');
+ await choose('D1');await jobs.hold();await button('Reformat current input');await key('Enter');assert(await jobs.held());await evaluate(`window.__operationSaved=window.__jobs.at(-1).onmessage`);await cancelRecipe();await jobs.release();await evaluate(`window.__operationSaved({data:{operationOutput:'STALE OPERATION'}})`);await delay(600);assert.equal(await hasDownload(),false);assert.notEqual(await evaluate(`document.querySelector('#testing-copy').value`),'STALE OPERATION');
  await choose('D2');const currentCopy=await evaluate(`document.querySelector('#testing-copy').value`);await evaluate(`window.__operationSaved({data:{operationOutput:'STALE AFTER REPLACEMENT'}})`);assert.equal(await evaluate(`document.querySelector('#testing-copy').value`),currentCopy);
- holdWasm=true;const oldHeld=held.length;await button('Reformat current input');await key('Enter');for(let i=0;i<100&&held.length===oldHeld;i++)await delay(30);assert(held.length>oldHeld);await evaluate(`window.__unmountedOperation=window.__jobs.at(-1).onmessage`);await button('Replay report');await key('Enter');holdWasm=false;for(const r of held)if(!r.destroyed)r.end(fs.readFileSync(root+'/out/wasm/tw_wasm.wasm'));await button('How matching works');await key('Enter');await wait(`document.body.innerText.includes('native body digest reproduced')`);const remountedCopy=await evaluate(`document.querySelector('#testing-copy').value`);await evaluate(`window.__unmountedOperation({data:{operationOutput:'STALE AFTER UNMOUNT'}})`);assert.equal(await evaluate(`document.querySelector('#testing-copy').value`),remountedCopy);
+ await jobs.hold();await button('Reformat current input');await key('Enter');assert(await jobs.held());await evaluate(`window.__unmountedOperation=window.__jobs.at(-1).onmessage`);await button('Replay report');await key('Enter');await jobs.release();await button('How matching works');await key('Enter');await wait(`document.body.innerText.includes('native body digest reproduced')`);const remountedCopy=await evaluate(`document.querySelector('#testing-copy').value`);await evaluate(`window.__unmountedOperation({data:{operationOutput:'STALE AFTER UNMOUNT'}})`);assert.equal(await evaluate(`document.querySelector('#testing-copy').value`),remountedCopy);
  retain('named-operation-results.json',{droppedInputOperations:true,deterministicOutputs:true,observableFragmentAndEmbedding:true,copyEditorChaining:true,refusalPreservesBytes:true,operationCancelAndLateOutputIgnored:true,operationReplacementAndUnmountGuarded:true,rows:operationRows});
- const report={kind:'isolated headless browser synthetic correctness; no native CLI calls',chrome:await send('Browser.getVersion'),downloadByteEqual:snapshots,namedCurrentInputOperations:true,recipeLoadCancellationAndSupersession:true,manualEditLive:true,dropLive:true,oversizeBeforeRead:true,invalidUtf8Refused:true,staleOutputRemoved:true,cancelAssetLoadAndLateCallbackIgnored:true,assetFailureRetry:true,mobileNoDocumentOverflow:true,keyboard:['Enter navigation','Enter recipe/control selection','Enter live download','Enter Cancel'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown'),limitations:['CDP replaces file chooser','No full AT/keyboard/physical-device acceptance','Asset-phase cancellation only','No OS network denial/privacy/baseline certification']};
+ const report={kind:'isolated headless browser synthetic correctness; no native CLI calls',chrome:await send('Browser.getVersion'),downloadByteEqual:snapshots,namedCurrentInputOperations:true,recipeChoiceCancellationAndSupersession:true,manualEditLive:true,dropLive:true,oversizeBeforeRead:true,invalidUtf8Refused:true,staleOutputRemoved:true,cancelRunningJobAndLateCallbackIgnored:true,workerFailureRetry:true,mobileNoDocumentOverflow:true,keyboard:['Enter navigation','Enter recipe/control selection','Enter live download','Enter Cancel'],requests,exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown'),limitations:['CDP replaces file chooser','No full AT/keyboard/physical-device acceptance','Cancellation before the worker has its input only','No OS network denial/privacy/baseline certification']};
  assert.equal(report.exceptions.length,0);retain('browser-results.json',report);console.log(JSON.stringify(report,null,2));
 } catch(error){retain('browser-failure.json',diagnostic());throw error;} finally {if(ws)ws.close();chrome.kill('SIGTERM');server.close();await delay(1000);fs.rmSync(tmp,{recursive:true,force:true});}

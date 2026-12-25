@@ -57,8 +57,9 @@ export function createObservation(operationId: number, sink: CoreSink | null = n
   };
 }
 export type CoreObservation = ReturnType<typeof createObservation>;
-export interface CoreWorkerOptions { coreOperationId?: number; coreObserve?: boolean }
-export function workerObservation(data: CoreWorkerOptions, post: (message: unknown) => void) {
+/** `engine` is the compiled engine the page already holds (page-load.ts). */
+export interface CoreWorkerOptions { engine: WebAssembly.Module; coreOperationId?: number; coreObserve?: boolean }
+export function workerObservation(data: Omit<CoreWorkerOptions, "engine">, post: (message: unknown) => void) {
   // Replaced at build time (next.config.ts): in the normal build a worker never records, whatever it is sent.
   const observe = process.env.SHELF_TEST_COLLECTOR === "1" && data.coreObserve;
   // Say so at once: after a Cancel there is no result message to carry the coverage.

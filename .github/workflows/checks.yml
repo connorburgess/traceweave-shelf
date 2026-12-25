@@ -26,6 +26,8 @@ jobs:
       - if: ${{ !cancelled() }}
         run: npm run test:legacy-workers
       - if: ${{ !cancelled() }}
+        run: node tests/worker-source/check.mjs
+      - if: ${{ !cancelled() }}
         run: npm run test:web6-core
       - if: ${{ !cancelled() }}
         run: node tests/web6-core/review-regressions.mjs

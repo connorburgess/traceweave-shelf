@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { CoreJobLease } from "./core-job";
+import type { CoreJobLease, CoreWorker } from "./core-job";
 /** Shown when a job was stopped because the user left its tab before it finished. */
 export const STOPPED_ON_LEAVE="Stopped because you left this tab before it finished. Nothing was produced; run it again.";
 /** Before a control is disabled or removed: move focus on, but only if it holds focus. Anyone who has gone elsewhere stays there. */
@@ -25,7 +25,7 @@ export function useCoreJob(lease: CoreJobLease, initial: string) {
   },[busy]);
   function invalidate(){clearPhase();handle.current?.cancel();handle.current=null;keepFocus(cancelButton.current);setBusy(false);setHeartbeat("");}
   /** Returns false when refused because another job holds the lease; `started` runs only when the job goes ahead, before it starts. */
-  function run<T>(factory:()=>Worker, input:Record<string,unknown>, result:(value:T)=>void, error:(message:string)=>void, started?:()=>void):boolean {
+  function run<T>(factory:()=>CoreWorker, input:Record<string,unknown>, result:(value:T)=>void, error:(message:string)=>void, started?:()=>void):boolean {
     if(handle.current?.isCurrent() || lease.busy) {error("Another core job is active. Cancel it before starting a new one.");return false;}
     started?.();
     keepFocus(startButton.current);setBusy(true);setHeartbeat("");
