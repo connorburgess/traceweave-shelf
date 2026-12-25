@@ -283,7 +283,7 @@ try {
 
   const run = async ({ name, stored: initial, fn }) => {
     const { browserContextId } = await send('Target.createBrowserContext');
-    const downloads = fs.mkdtempSync(path.join(tmp, 'downloads-')), sessions = [];
+    const downloads = fs.mkdtempSync(path.join(tmp, 'downloads-')), sessions = [], tabs = [];
     await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true, browserContextId });
     /** A real tab on the page, or on `at`. `init` runs before the page's own code. */
     const tab = async (init = '', at = '/') => {
@@ -341,16 +341,22 @@ try {
       await call('Page.navigate', { url: origin + at });
       if (at === '/') await wait(`Object.keys(document.querySelector('[role="tab"]')??{}).some(k=>k.startsWith('__reactProps'))&&document.querySelector('[data-page-load]').dataset.pageLoad===${json(init.includes('__engine') ? 'loading' : 'ready')}`, 400);
       else await wait(`location.pathname===${json(at)}&&document.readyState==='complete'`);
+      tabs.push(page);
       return page;
     };
     try {
       // A plain page of the same site puts the made-up data in place and later reads what is stored.
       const plain = await tab('', '/elsewhere');
       await plain.evaluate(`for(const [k,v] of Object.entries(${json(initial)}))localStorage.setItem(k,v)`); await delay(150);
-      /** The stored text of every item, except the save count and the notes about backups and messages. */
+      /**
+       * The stored text of every item, except the save count and the notes about backups and messages.
+       * A save reaches the other tabs a moment later, so this waits until every tab sees the same.
+       */
       const stored = async () => {
-        await delay(250); // For the last save to reach this tab too.
-        return plain.evaluate(`Object.fromEntries(Object.entries(localStorage).filter(([k])=>!['filler','tw_shelf_save_count_v1','tw_shelf_restored_backup_v1','tw_shelf_last_backup_v1','tw_shelf_key_notice_dismissed_v1'].includes(k)))`);
+        await delay(100);
+        const views = () => Promise.all(tabs.map((page) => page.evaluate(`Object.fromEntries(Object.entries(localStorage).filter(([k])=>!['filler','tw_shelf_save_count_v1','tw_shelf_restored_backup_v1','tw_shelf_last_backup_v1','tw_shelf_key_notice_dismissed_v1'].includes(k)).sort())`)));
+        for (let i = 0; i < 100; i++) { const [first, ...rest] = await views(); if (rest.every((view) => json(view) === json(first))) return first; await delay(100); }
+        throw Error('The tabs never agreed on what is stored');
       };
       const downloaded = async (pattern) => {
         for (let i = 0; i < 100; i++) { const found = events.find((e) => e.method === 'Browser.downloadWillBegin' && pattern.test(e.params.suggestedFilename) && !e.used); if (found && fs.readdirSync(downloads).includes(found.params.suggestedFilename)) { found.used = true; return readDownload(events, downloads, found.params.suggestedFilename); } await delay(50); }
