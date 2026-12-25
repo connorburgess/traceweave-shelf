@@ -253,9 +253,11 @@ export function ShelfTab({
   if (cards.length === 0 && unreadable) {
     return (
       <>
-        <h1 className="section-title">Your Shelf</h1>
-        <p className="section-lead">Your cards cannot be shown.</p>
-        {errorLine}
+        <div>
+          <h1 className="section-title">Your Shelf</h1>
+          <p className="section-lead">Your cards cannot be shown.</p>
+          {errorLine}
+        </div>
         {undoToast}
       </>
     );
@@ -376,7 +378,9 @@ export function ShelfTab({
     );
   }
 
+  // Undo stands in the same place in every view, so it keeps focus when another tab empties the Shelf.
   return (
+    <>
     <div>
       <div className="section-header">
         <div>
@@ -656,9 +660,9 @@ export function ShelfTab({
           </div>
         </div>
       )}
-
-      {undoToast}
     </div>
+    {undoToast}
+    </>
   );
 }
 

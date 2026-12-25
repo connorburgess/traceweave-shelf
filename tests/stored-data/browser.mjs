@@ -25,7 +25,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shelf-stored-data-'));
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- Made-up data ----
-const KEYS = 'tw_shelf_keys_v1', CARDS = 'tw_shelf_cards_v1', TRUSTED = 'tw_shelf_trusted_keys_v1', DAYS = 'tw_shelf_lookback_days_v1';
+const KEYS = 'tw_shelf_keys_v1', CARDS = 'tw_shelf_cards_v1', TRUSTED = 'tw_shelf_trusted_keys_v1', DAYS = 'tw_shelf_lookback_days_v1', COUNT = 'tw_shelf_save_count_v1', LAST_BACKUP = 'tw_shelf_last_backup_v1';
 const madeUpKey = (label, status = 'active') => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32), hash = createHash('sha256').update(raw).digest('hex');
@@ -61,6 +61,7 @@ const test = (name, stored, fn) => { if (name.includes(only)) cases.push({ name,
 
 /** Hears nothing about other tabs, like a tab in the moment before the news arrives. Its saves must be right even so. */
 const DEAF = `for(const t of [window,document]){const add=t.addEventListener;t.addEventListener=function(type,...rest){if(!['storage','pageshow','visibilitychange'].includes(type))add.call(this,type,...rest);};}`;
+const CANNOT_SAVE = 'Shelf cannot read some of its stored data, so it cannot save.';
 /** Holds the engine back until __engine() is called. */
 const HOLD_ENGINE = `{const real=window.fetch;let go;const gate=new Promise(r=>{go=r});window.__engine=()=>go();window.fetch=async(url,...rest)=>{if(String(url).includes('.wasm'))await gate;return real(url,...rest);};}`;
 /** Holds every signature back until __sign() is called. */
@@ -68,8 +69,19 @@ const HOLD_SIGN = `{const real=crypto.subtle.sign.bind(crypto.subtle);let go;con
 
 /** Holds every new key back until __key() is called. */
 const HOLD_KEY = `{const real=crypto.subtle.generateKey.bind(crypto.subtle);let go;const gate=new Promise(r=>{go=r});window.__key=()=>go();crypto.subtle.generateKey=async(...a)=>{window.__making=true;await gate;return real(...a);};}`;
+/** Sees the storage as __see says, once that is set: a tab that another tab's writes have not reached yet. Counts in __asked how often it looked for a later save. */
+const LAG = `{const real=Storage.prototype.getItem;window.__see=null;Storage.prototype.getItem=function(k){return window.__see?window.__see[k]??null:real.call(this,k);};
+  const query=navigator.locks.query.bind(navigator.locks);window.__asked=0;navigator.locks.query=(...a)=>{window.__asked++;return query(...a);};}`;
+/** Keeps in __writes, for every write, its name and what all items were right after it. */
+const RECORD = `{const real=Storage.prototype.setItem;window.__writes=[];Storage.prototype.setItem=function(k,v){real.call(this,k,v);if(k!=='filler')window.__writes.push({k,all:Object.fromEntries(Object.entries(localStorage).filter(([n])=>n!=='filler'))});};}`;
+/** Nothing is written after the first `n` writes, as if the tab had died there. */
+const dieAfter = (n) => `{let left=${n};const {setItem,removeItem}=Storage.prototype;Storage.prototype.setItem=function(...a){if(left-->0)setItem.apply(this,a);else window.__dead=true;};Storage.prototype.removeItem=function(...a){if(left>0)removeItem.apply(this,a);};}`;
+const held = (page) => page.evaluate(`navigator.locks.query().then(({held,pending})=>({held:held.map(l=>l.name),pending:pending.map(l=>l.name)}))`);
 /** Does not hear these events. */
 const deafTo = (...events) => DEAF.replace(`['storage','pageshow','visibilitychange']`, json(events));
+
+/** Fills what is left of the storage, except `room` characters. */
+const fill = (room) => `(()=>{let size=4194304,text=localStorage.getItem('filler')??'';while(size>=1){try{localStorage.setItem('filler',text+'x'.repeat(size));text+='x'.repeat(size);}catch{size=Math.floor(size/2);}}localStorage.setItem('filler',text.slice(${room}));})()`;
 
 test('Two new tabs: a work registered in each keeps both cards and one shared key', {}, async ({ tab, stored }) => {
   const a = await tab(DEAF), b = await tab(DEAF);
@@ -177,8 +189,117 @@ test('One tab: a work registered while the sample cards are being signed stays',
   const now = await stored(); assert.deepEqual(titles(now).slice(0, 4), ['registered during samples', 'Made-up work 1', 'Made-up work 2', 'Made-up work 3']); assert.equal(parse(now, CARDS).length, 8); assert.equal(now[KEYS], usual[KEYS]);
 });
 
-const CANNOT_READ = 'Shelf cannot read some of the data stored in this browser. Nothing was deleted. Shelf will not save anything over it.';
-const CANNOT_SAVE = 'Shelf cannot read some of its stored data, so it cannot save.';
+// ---- The counter that tells a tab whether it sees the last save ----
+const manyCards = Array.from({ length: 60 }, (_, n) => madeUpCard(n, K1, { sampleArtifactText: 'x'.repeat(20_000) }));
+for (const [what, count, room] of [['the counter goes up', '1', 5000], ['with no room for the counter, the lock is held', null, 10]])
+  test(`Two tabs, almost full storage: a failed import that was put back is waited for (${what})`, { ...usual, [CARDS]: json(manyCards), ...(count && { [COUNT]: count }) }, async ({ tab, stored }) => {
+    const a = await tab(DEAF + RECORD), b = await tab(DEAF + LAG + HOLD_SIGN);
+    await b.fill('from the other tab'); await b.click('Sign & save to Shelf'); await b.wait('window.__signing===true');
+    await a.evaluate(fill(room)); const before = await stored();
+    // The backup's one small card is written first; then its key, longer than all the cards, does not fit.
+    await a.importFile(backup([{ ...K3, label: 'z'.repeat(1_300_000) }], [madeUpCard(99, K3)])); await a.click('Replace Shelf data');
+    const half = `window.__writes.find(w=>w.k==='${CARDS}'&&w.all['${CARDS}'].length<5000)?.all`; await a.wait(`!!(${half})`);
+    // The other tab still sees the half-written state, and wants to save now.
+    await b.evaluate(`window.__see=${json(await a.evaluate(half))};window.__asked=0;window.__sign()`);
+    if (count) await b.wait('window.__asked>=3'); // It looked, and looked again: it waits.
+    else for (let i = 0; !(await held(a)).pending.includes('tw-shelf-save'); i++) { assert(i < 60, 'the other tab waits for the lock'); await delay(50); }
+    assert.deepEqual(await stored(), before, 'nothing is saved on top of the half-written state');
+    await a.evaluate(`localStorage.removeItem('filler')`); await b.evaluate('window.__see=null'); await b.says('Saved to your Shelf', 200);
+    const now = await stored(); assert.equal(titles(now)[0], 'from the other tab'); assert.equal(json(parse(now, CARDS).slice(1)), before[CARDS]); assert.equal(now[KEYS], before[KEYS]);
+    await a.says('Browser local storage quota exceeded.', 200);
+  });
+for (const count of ['-1', 'Infinity', '9007199254740992', '1000000000', '1.5', 'text', '', '999999999'])
+  test(`A counter of "${count}" neither stops saving nor switches the protection off`, { ...usual, [COUNT]: count }, async ({ tab, stored }) => {
+    const a = await tab(DEAF), b = await tab(DEAF + LAG + HOLD_SIGN), counted = () => a.evaluate(`localStorage.getItem('${COUNT}')`);
+    await b.fill('from the other tab'); await b.click('Sign & save to Shelf'); await b.wait('window.__signing===true');
+    const old = await a.evaluate('Object.fromEntries(Object.entries(localStorage))');
+    await a.remove('made-up-1'); const first = count === '999999999' ? '0' : '1'; assert.equal(await counted(), first);
+    // The other tab does not see that save yet.
+    await b.evaluate(`window.__see=${json(old)};window.__asked=0;window.__sign()`); await b.wait('window.__asked>=3'); await b.evaluate('window.__see=null'); await b.says('Saved to your Shelf', 200);
+    assert.deepEqual(titles(await stored()), ['from the other tab', 'Made-up work 2', 'Made-up work 3']); assert.equal(await counted(), String(Number(first) + 1));
+  });
+test('Each save writes the counter once, and last', { ...usual, [KEYS]: json([K1, ...Array(40).fill(K2)]) }, async ({ tab, stored }) => {
+  const a = await tab(RECORD);
+  const check = async (what) => {
+    const writes = (await a.evaluate('window.__writes.splice(0)')).filter((w) => [KEYS, CARDS, TRUSTED, DAYS, COUNT].includes(w.k)), now = await stored();
+    assert.equal(writes.map((w) => w.k).indexOf(COUNT), writes.length - 1, `${what}: ${writes.map((w) => w.k)}`);
+    for (const key of [KEYS, CARDS, TRUSTED, DAYS]) assert.equal(writes.at(-1).all[key], now[key], `${what}: everything is in place when the counter goes up`);
+  };
+  await a.register('registered'); await check('register'); await a.remove('made-up-1'); await check('remove');
+  await a.evaluate(fill(200)); await a.importFile(backup([K3], [madeUpCard(9, K3, { renderedText: 'y'.repeat(10_000) })], Array.from({ length: 500 }, (_, n) => createHash('sha256').update('t' + n).digest('hex'))));
+  await a.evaluate('window.__writes=[]'); await a.click('Replace Shelf data'); await a.says('Browser local storage quota exceeded.');
+  // What is put back goes through the same writes, so the counter comes after that too.
+  await check('an import put back');
+  await a.evaluate(`localStorage.removeItem('filler')`); await a.importFile(backup([K3], [madeUpCard(9, K3)])); await a.click('Replace Shelf data'); await a.says('Restored 1 card(s) and 1 key(s).'); await check('import');
+});
+test('A save stays marked long enough for the other tabs to see it', usual, async ({ tab }) => {
+  const a = await tab(); await a.remove('made-up-1');
+  assert((await a.evaluate(`new Promise(r=>setTimeout(r,1000)).then(()=>navigator.locks.query()).then(({held})=>held.map(l=>l.name))`)).includes('tw-shelf-saved-1'));
+});
+test('After the stored data is cleared in another tab, the first save works', usual, async ({ tab, stored }) => {
+  // The clock of the first tab stands still, so its mark ends only because its save is gone.
+  const a = await tab('{const now=Date.now();Date.now=()=>now;}'), b = await tab(), c = await tab();
+  await a.remove('made-up-1'); assert((await held(a)).held.includes('tw-shelf-saved-1')); await stored();
+  await c.evaluate('localStorage.clear()'); await b.wait(`!!document.querySelector('.landing')`);
+  await b.click('explore sample cards'); await b.wait(`document.querySelectorAll('[data-card-id^="sample-"]').length===4`);
+  const now = await stored(); signedByStoredKeys(now); assert.equal(parse(now, CARDS).length, 4);
+});
+test('A lock that never comes free ends in a message', usual, async ({ tab, stored }) => {
+  const a = await tab(`{const real=window.setTimeout;window.setTimeout=(fn,ms,...rest)=>real(fn,ms===8000?800:ms,...rest);}`), b = await tab();
+  await b.evaluate(`new Promise(ok=>void navigator.locks.request('tw-shelf-save',()=>{ok(true);return new Promise(()=>{});}))`);
+  await a.click('Load sample cards'); await a.says('The sample cards were not added. Shelf could not save just now.'); assert.deepEqual(await stored(), usual);
+});
+
+// ---- A tab that dies during an import ----
+for (const [what, oldKeys, newKeys] of [['many old keys', [K1, K2, ...Array.from({ length: 40 }, (_, n) => ({ ...K2, label: `Old ${n}` }))], [K3]], ['many new keys', [K1, K2], [K3, ...Array.from({ length: 40 }, (_, n) => ({ ...K2, keySha256: createHash('sha256').update('new' + n).digest('hex'), label: `New ${n}` }))]]])
+  test(`A tab that dies at any point of an import leaves no card without its key (${what})`, { ...usual, [KEYS]: json(oldKeys) }, async ({ tab, stored }) => {
+    const seen = new Set(), seed = { ...usual, [KEYS]: json(oldKeys) }, first = await tab('', '/elsewhere');
+    for (let n = 0; n <= 6; n++) {
+      await first.evaluate(`localStorage.clear();for(const [k,v] of Object.entries(${json(seed)}))localStorage.setItem(k,v)`); await stored();
+      const a = await tab(DEAF + dieAfter(n)); await a.importFile(backup(newKeys, [madeUpCard(9, K3, { renderedText: 'y'.repeat(3000) })])); await a.click('Replace Shelf data'); await a.says('Restored');
+      const now = await stored(); signedByStoredKeys(now); seen.add(json(titles(now)));
+    }
+    assert.equal(seen.size, 2, 'some died before the cards were written, some after');
+  });
+for (const [what, room, oldKeys, newKeys, newCards] of [
+  ['both lists shrink', 10, [K1, K2, { ...K2, label: 'Old 3' }], [K3], [madeUpCard(9, K3)]],
+  ['both lists grow', 1100, [K1, K2], [K3, { ...K2, label: 'New 2' }, { ...K2, label: 'New 3' }], [6, 7, 8, 9].map((n) => madeUpCard(n, K3))],
+]) test(`Full storage: a tab that dies during an import drops no key before the new cards are in (${what})`, { ...usual, [KEYS]: json(oldKeys) }, async ({ tab, stored }) => {
+  // There is no room to store the old and new keys together.
+  const seen = new Set(), seed = { ...usual, [KEYS]: json(oldKeys) }, first = await tab('', '/elsewhere');
+  for (let n = 0; n <= 7; n++) {
+    await first.evaluate(`localStorage.clear();for(const [k,v] of Object.entries(${json(seed)}))localStorage.setItem(k,v)`); await first.evaluate(fill(room)); await stored();
+    const a = await tab(DEAF + dieAfter(n)); await a.importFile(backup(newKeys, newCards)); await a.click('Replace Shelf data'); await a.says('Restored');
+    const now = await stored(); if (now[CARDS] === usual[CARDS]) signedByStoredKeys(now); seen.add(now[CARDS]);
+  }
+  assert.deepEqual([...seen], [usual[CARDS], json(newCards)]);
+});
+test('Full storage: an import that fits once the old keys are gone is not refused', { ...usual, [KEYS]: json([K1, ...Array.from({ length: 40 }, (_, n) => ({ ...K2, label: `Old ${n}` }))]) }, async ({ tab, stored }) => {
+  const a = await tab(), cards = [madeUpCard(9, K3, { renderedText: 'y'.repeat(10_000) })]; await a.evaluate(fill(200));
+  await a.importFile(backup([K3], cards)); await a.click('Replace Shelf data'); await a.says('Restored 1 card(s) and 1 key(s).');
+  const now = await stored(); assert.equal(now[KEYS], json([K3])); assert.equal(now[CARDS], json(cards));
+});
+test('Two tabs: sample cards are not saved once an import removed their key', usual, async ({ tab, stored }) => {
+  const a = await tab(DEAF + HOLD_SIGN), b = await tab(DEAF);
+  await a.click('Load sample cards'); await a.wait('window.__signing===true');
+  await b.importFile(backup([K3], [])); await b.click('Replace Shelf data'); await b.says('Restored 0 card(s) and 1 key(s).'); const now = await stored();
+  await a.evaluate('window.__sign()'); await a.says('The sample cards were not added. The key that signed this is no longer in this browser, so nothing was saved. Try again.'); assert.deepEqual(await stored(), now);
+});
+test('Two tabs: a backup holds what the other tab just saved', usual, async ({ tab, stored, downloaded }) => {
+  const a = await tab(DEAF), b = await tab(DEAF); await b.register('just saved'); await stored();
+  await a.drawer(); await a.click('Export JSON backup'); const file = JSON.parse(await downloaded(/^traceweave-shelf-backup-/)); assert.equal(json(file.cards), (await stored())[CARDS]);
+});
+test('Undo keeps focus when another tab empties the Shelf', usual, async ({ tab }) => {
+  const a = await tab(), b = await tab(DEAF); const undo = `document.activeElement===${a.button('Undo')}`;
+  await a.remove('made-up-1'); await a.wait(undo); await delay(300);
+  await b.evaluate(`location.reload()`); await delay(300); await b.wait(`document.querySelectorAll('[data-card-id]').length===2`);
+  await b.importFile(backup([K1], [])); await b.click('Replace Shelf data'); await b.says('Restored 0 card(s) and 1 key(s).');
+  await a.wait(`!!document.querySelector('.landing')`); assert.equal(await a.evaluate(undo), true);
+});
+
+const CANNOT_READ = 'Shelf cannot read some of the data stored in this browser. Shelf has not deleted anything and will not save over it.';
+const DOWNLOAD = 'Download the stored data to keep a copy. It is not a backup, and Shelf cannot import it. It can include your private signing keys, unencrypted. Anyone who has the file can sign as you.';
+const WAY_OUT = "To use Shelf again, download the data first, then clear this site's data in your browser settings. This deletes the keys and cards stored here.";
 for (const [what, damage] of [
   ['cards cut short', { [CARDS]: usual[CARDS].slice(0, -9) + '\ud800' }],
   ['keys cut short', { [KEYS]: usual[KEYS].slice(0, -9) }],
@@ -190,10 +311,14 @@ for (const [what, damage] of [
   // Every way to save, as far as each version of the page offers it.
   for (const label of ['explore sample cards', 'Load sample cards']) if (await a.evaluate(`!!${a.button(label)}`)) { await a.click(label); await delay(400); }
   assert.deepEqual(await stored(), before);
-  await a.says(CANNOT_READ); assert.equal(await a.evaluate(`!document.querySelector('.landing')`), true, 'does not look like an empty Shelf'); await a.shot(`unreadable-${what.replaceAll(' ', '-')}`);
+  await a.says(CANNOT_READ); await a.says(DOWNLOAD); await a.says(WAY_OUT); assert.equal(await a.evaluate(`document.querySelector('.stored-data-notice').getAttribute('role')`), 'alert'); assert.equal(await a.evaluate(`!document.querySelector('.landing')`), true, 'does not look like an empty Shelf'); await a.shot(`unreadable-${what.replaceAll(' ', '-')}`);
   await a.fill('cannot be saved'); await a.click('Sign & save to Shelf'); await a.says(CANNOT_SAVE); assert.deepEqual(await stored(), before);
   await a.drawer(); await a.says(CANNOT_SAVE); await a.says('A backup leaves out the stored data that Shelf cannot read.');
   assert.equal(await a.evaluate(`/signing keys \\(0\\)/i.test(document.querySelector('[role="dialog"]').innerText)`), false, 'does not say there are no keys');
+  // A backup of the rest is possible, but does not count as one. The look-back setting is not saved either.
+  await a.click('Export JSON backup'); await downloaded(/^traceweave-shelf-backup-/); assert.equal(await a.evaluate(`localStorage.getItem('${LAST_BACKUP}')`), null); await a.says('No backup exported from this browser yet.');
+  await a.evaluate(`(()=>{document.querySelector('.drawer-advanced').open=true;const e=document.querySelector('#lookback-days');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'50');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await a.wait(`document.querySelector('#trusted-key-error')?.textContent===${json(CANNOT_SAVE)}`); assert.deepEqual(await stored(), before);
   await a.evaluate(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(b=>/^(Generate|Rotate) key$/.test(b.textContent)).click()`);
   await a.importFile(backup([K3], [])); assert.equal(await a.evaluate(`${a.button('Replace Shelf data')}.disabled`), true); assert.equal(await a.evaluate(`document.querySelector('#backup-import-preview table').checkVisibility()`), false, 'no counts of what cannot be read'); await a.shot(`unreadable-drawer-${what.replaceAll(' ', '-')}`);
   await a.closeDrawer(); await a.click('Download stored data');
@@ -208,23 +333,26 @@ test('Unreadable: a browser that refuses to read but would save', usual, async (
 });
 test('A few bad entries cost neither the page nor the others, and stay stored', { ...usual, [KEYS]: json([null, K1, K2]), [CARDS]: json([C1, null, C2, { id: 'half a card' }, 7, C3]) }, async ({ tab, stored, downloaded }) => {
   const a = await tab(), before = await stored();
-  await a.wait(`document.querySelectorAll('[data-card-id]').length===3`); await a.says('Shelf cannot read 4 stored entries. They were not deleted, and everything else works.'); await a.shot('bad-entries');
+  await a.wait(`document.querySelectorAll('[data-card-id]').length===3`); await a.says('Shelf cannot read 4 stored entries. They were not deleted, and everything else works.'); await a.says(DOWNLOAD); assert.equal(await a.evaluate(`document.body.innerText.includes('To use Shelf again')`), false); await a.shot('bad-entries');
   await a.remove('made-up-2'); assert.equal((await stored())[CARDS], json([C1, null, { id: 'half a card' }, 7, C3]));
   await a.click('Undo'); await a.wait(`document.querySelectorAll('[data-card-id]').length===3`); assert.equal((await stored())[CARDS], before[CARDS], 'back in its place');
   await a.register('next to bad entries'); const now = await stored(); assert.equal(json(parse(now, CARDS).slice(1)), before[CARDS]); assert.equal(now[KEYS], before[KEYS]);
   await a.drawer(); await a.click('Export JSON backup'); const file = JSON.parse(await downloaded(/^traceweave-shelf-backup-/)); assert.equal(file.cards.length, 4); assert.deepEqual(file.keys, [K1, K2]);
+  // One key is not in that file, so the reminder to back up stays.
+  assert.equal(await a.evaluate(`localStorage.getItem('${LAST_BACKUP}')`), null); await a.shot('backup-without-a-bad-key');
+  await a.closeDrawer(); await a.open('shelf'); assert.equal(await a.evaluate(`!!document.querySelector('.key-notice')`), true); await a.drawer();
   await a.click('Rotate key'); await a.click('Switch signing keys'); await a.says('New signing key saved.'); assert.deepEqual(parse(await stored(), KEYS).slice(1), [null, { ...K1, status: 'retired' }, K2]);
   await a.importFile(json(file)); await a.says('So will the stored data that Shelf cannot read.');
 });
-test('One bad entry is named in the singular', { ...usual, [CARDS]: json([null, C1]) }, async ({ tab }) => {
+test('One bad entry is named in the singular', { ...usual, [CARDS]: json([null, C1]) }, async ({ tab, downloaded }) => {
   const a = await tab(); await a.says('Shelf cannot read 1 stored entry. It was not deleted, and everything else works.'); assert.equal(await a.evaluate(`document.querySelectorAll('[data-card-id]').length`), 1);
+  // Every key is in a backup, so it counts as one.
+  await a.drawer(); await a.click('Export JSON backup'); await downloaded(/^traceweave-shelf-backup-/); await a.wait(`!!localStorage.getItem('${LAST_BACKUP}')&&!document.querySelector('.key-notice')`);
 });
 test('Opening the page and looking around writes nothing', usual, async ({ tab, stored }) => {
   const a = await tab(); await a.open('register'); await a.open('verify'); await a.drawer(); await a.closeDrawer(); await a.open('shelf'); await delay(200); assert.deepEqual(await stored(), usual);
 });
 
-/** Fills what is left of the storage, except `room` characters. */
-const fill = (room) => `(()=>{let size=4194304,text=localStorage.getItem('filler')??'';while(size>=1){try{localStorage.setItem('filler',text+'x'.repeat(size));text+='x'.repeat(size);}catch{size=Math.floor(size/2);}}localStorage.setItem('filler',text.slice(${room}));})()`;
 // The backup's cards fit, but take the room the old keys would need to go back; then its trusted keys do not fit.
 const manyKeys = Array.from({ length: 40 }, (_, n) => ({ ...K2, label: `Made-up key ${n}`, keySha256: createHash('sha256').update('key' + n).digest('hex') }));
 for (const [what, cards] of [['the trusted keys', [madeUpCard(9, K3, { renderedText: 'y'.repeat(10_000) })]], ['the cards', [madeUpCard(9, K3, { renderedText: 'y'.repeat(60_000) })]]])
@@ -255,7 +383,7 @@ test('A save that has not arrived from another tab is waited for, not overwritte
   const a = await tab(), b = await tab();
   // The other tab says it has saved, but what it saved never comes.
   await b.evaluate(`new Promise(ok=>void navigator.locks.request('tw-shelf-saved-999',()=>{ok(true);return new Promise(r=>{window.__done=r});}))`);
-  await a.click('Load sample cards'); await a.says('Another Shelf tab is saving. Nothing was changed. Try again.', 200); assert.deepEqual(await stored(), usual);
+  await a.click('Load sample cards'); await a.says('Shelf could not save just now. Nothing was changed. Try again in a few seconds.', 200); assert.deepEqual(await stored(), usual); await a.shot('could-not-save-just-now');
   await b.evaluate('window.__done()'); await a.click('Load sample cards'); await a.wait(`document.querySelectorAll('[data-card-id^="sample-"]').length===4`);
 });
 

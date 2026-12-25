@@ -30,7 +30,7 @@ export const NO_SHELF_DATA: ShelfData = { keys: NOTHING, cards: NOTHING, trusted
 
 export const UNREADABLE = "Shelf cannot read some of its stored data, so it cannot save.";
 const NO_LOCK = "This browser is too old for Shelf to save safely. Nothing was changed.";
-const BUSY = "Another Shelf tab is saving. Nothing was changed. Try again.";
+const BUSY = "Shelf could not save just now. Nothing was changed. Try again in a few seconds.";
 const KEY_GONE = "The key that signed this is no longer in this browser, so nothing was saved. Try again.";
 const KEYS_CHANGED = "Your keys changed in another tab. Nothing was changed. Check them and try again.";
 export const SHELF_CHANGED = "Your Shelf changed. Choose the backup again to review the new counts.";
@@ -86,55 +86,74 @@ const WAIT_MS = 4_000;
 
 type Write = [key: string, text: string];
 
-const saveCount = () => Number(window.localStorage.getItem(STORAGE_KEYS.saveCount)) || 0;
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** After 999,999,999 the count goes on from 0. */
+const COUNTS = 1_000_000_000;
+
+/** How often Shelf has saved. Anything but a whole number in range is damage, and counts as 0. */
+function saveCount(): number {
+  const text = window.localStorage.getItem(STORAGE_KEYS.saveCount) ?? "";
+  return /^\d{1,9}$/.test(text) ? Number(text) : 0;
+}
+
+const nextCount = () => String((saveCount() + 1) % COUNTS);
+
+/** Whether `mark` names a later save than `seen`: less than half the way round from it. */
+function isLater(mark: number, seen: number): boolean {
+  const gap = (mark - seen + COUNTS) % COUNTS;
+  return gap > 0 && gap < COUNTS / 2;
+}
 
 /**
  * A browser hands each tab its own copy of localStorage and updates the copies a moment later, so a
  * tab can be given the lock before it sees what the last tab saved. Every save therefore counts up a
  * number in storage, last, and its tab holds a lock named after that number for five seconds. Locks
- * are the same for every tab at once. Until this tab sees the highest number named, it waits.
+ * are the same for every tab at once. While one names a later save than this tab sees, it waits.
  */
 async function waitForLastSave(): Promise<void> {
   const deadline = Date.now() + WAIT_MS;
   for (;;) {
     const { held = [] } = await navigator.locks.query();
-    const marks = held.map(({ name = "" }) => (name.startsWith(SAVED_MARK) ? Number(name.slice(SAVED_MARK.length)) : 0));
-    if (Math.max(0, ...marks) <= saveCount()) return;
+    const marks = held.flatMap(({ name = "" }) => (name.startsWith(SAVED_MARK) ? [Number(name.slice(SAVED_MARK.length))] : []));
+    if (!marks.some((mark) => isLater(mark, saveCount()))) return;
     if (Date.now() > deadline) throw new Error(BUSY);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await pause(5);
   }
 }
 
-function markSaved(count: number): Promise<void> {
+/**
+ * Holds the mark for this tab's save. It ends early if this tab itself no longer sees its save: then
+ * the stored data was cleared or replaced after it, and there is nothing left to wait for.
+ */
+function markSaved(): Promise<void> {
+  const count = saveCount();
   return new Promise((resolve, reject) => {
     navigator.locks
-      .request(SAVED_MARK + count, () => {
+      .request(SAVED_MARK + count, async () => {
         resolve();
-        return new Promise((done) => setTimeout(done, MARK_MS));
+        const end = Date.now() + MARK_MS;
+        while (Date.now() < end && !isLater(count, saveCount())) await pause(100);
       })
       .catch(reject);
   });
 }
 
 /**
- * Writes everything or changes nothing. Items that shrink go first, to make room. If one does not fit,
- * the ones already written are put back in the opposite order. Each step back is a state that was
- * stored a moment before, so it fits.
+ * Writes the items in this order. If one fails, those already written are put back in the opposite
+ * order. Each step back is a state that was stored a moment before, so it fits.
  */
-function writeTogether(writes: Write[]): void {
-  const steps = writes
-    .map(([key, text]) => ({ key, text, before: window.localStorage.getItem(key) }))
-    .filter(({ text, before }) => text !== before)
-    .sort((a, b) => a.text.length - (a.before?.length ?? 0) - (b.text.length - (b.before?.length ?? 0)));
-  // The count goes last: a tab that sees it sees the rest too.
-  steps.push({ key: STORAGE_KEYS.saveCount, text: String(saveCount() + 1), before: null });
-  const written: typeof steps = [];
+function writeInOrder(writes: Write[]): { error?: unknown; putBack: boolean } {
+  const written: Array<{ key: string; before: string | null }> = [];
   try {
-    for (const step of steps) {
-      writeStorageItem(step.key, step.text);
-      written.push(step);
+    for (const [key, text] of writes) {
+      const before = window.localStorage.getItem(key);
+      if (before === text) continue;
+      writeStorageItem(key, text);
+      written.push({ key, before });
     }
-  } catch (err) {
+    return { putBack: false };
+  } catch (error) {
     for (const { key, before } of written.reverse()) {
       try {
         if (before === null) window.localStorage.removeItem(key);
@@ -143,8 +162,49 @@ function writeTogether(writes: Write[]): void {
         // The others are still put back.
       }
     }
-    throw err;
+    return { error, putBack: written.length > 0 };
   }
+}
+
+/**
+ * The orders to try. The tab can die between two writes, so when keys and cards both change, the old
+ * and new keys are first stored together, and the old ones go last: no card is ever without its key.
+ * If there is no room for that, items that shrink go first, to make room for those that grow. The keys
+ * still go after the cards, unless only dropping keys makes room for the cards.
+ */
+function writeOrders(writes: Write[]): Write[][] {
+  const { keys, cards } = STORAGE_KEYS;
+  const rank = ([key, text]: Write) => {
+    const grows = text.length > (window.localStorage.getItem(key)?.length ?? 0);
+    return (grows ? 2 : 0) + (key === keys ? 1 : 0);
+  };
+  const makingRoom = [...writes].sort((a, b) => rank(a) - rank(b));
+  const newKeys = writes.find(([key]) => key === keys);
+  if (!newKeys || !writes.some(([key]) => key === cards)) return [makingRoom];
+  const incoming = (JSON.parse(newKeys[1]) as unknown[]).map((entry) => JSON.stringify(entry));
+  const leaving = readStoredList(keys, isUsableKey).entries.map((entry) => JSON.stringify(entry));
+  const together = `[${[...incoming, ...leaving.filter((entry) => !incoming.includes(entry))].join(",")}]`;
+  return [[[keys, together], ...writes.filter((write) => write !== newKeys), newKeys], makingRoom];
+}
+
+/** Writes everything or changes nothing. Either way, no other tab saves on top of a half-written state. */
+async function writeTogether(writes: Write[]): Promise<void> {
+  let failure: unknown;
+  let putBack = false;
+  for (const order of writeOrders(writes)) {
+    // The count goes last: a tab that sees it sees the rest too.
+    const tried = writeInOrder([...order, [STORAGE_KEYS.saveCount, nextCount()]]);
+    if (!tried.error) return markSaved();
+    failure = tried.error;
+    putBack ||= tried.putBack;
+  }
+  if (putBack) {
+    // Another tab may still see the half-written state, so putting it back counts as a save.
+    // With no room to count, the save lock is held for as long as the mark would be.
+    if (writeInOrder([[STORAGE_KEYS.saveCount, nextCount()]]).error) await pause(MARK_MS);
+    else await markSaved();
+  }
+  throw failure;
 }
 
 type Change = Partial<Record<"keys" | "cards" | "trustedKeys", unknown[]>> & { lookbackDays?: number };
@@ -172,10 +232,7 @@ async function changeShelfData<T>(change: (now: ShelfData, save: (next: Change) 
         }
         if (next.lookbackDays !== undefined) writes.push([STORAGE_KEYS.lookbackDays, String(next.lookbackDays)]);
       });
-      if (writes.length > 0) {
-        writeTogether(writes);
-        await markSaved(saveCount());
-      }
+      if (writes.length > 0) await writeTogether(writes);
       return result;
     });
   } catch (err) {

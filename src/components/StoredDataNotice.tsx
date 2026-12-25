@@ -28,15 +28,21 @@ export function StoredDataNotice({ data }: { data: ShelfData }) {
           <>
             <p>
               {problem
-                ? "Shelf cannot read some of the data stored in this browser. Nothing was deleted. Shelf will not save anything over it."
+                ? "Shelf cannot read some of the data stored in this browser. Shelf has not deleted anything and will not save over it."
                 : unusable === 1
                   ? "Shelf cannot read 1 stored entry. It was not deleted, and everything else works."
                   : `Shelf cannot read ${unusable} stored entries. They were not deleted, and everything else works.`}
             </p>
             <p>
-              Download the stored data to keep a copy. The file can include your private signing keys, so keep it
-              private.
+              Download the stored data to keep a copy. It is not a backup, and Shelf cannot import it. It can
+              include your private signing keys, unencrypted. Anyone who has the file can sign as you.
             </p>
+            {problem && (
+              <p>
+                To use Shelf again, download the data first, then clear this site&apos;s data in your browser
+                settings. This deletes the keys and cards stored here.
+              </p>
+            )}
             <button type="button" className="btn btn-sm" onClick={downloadStoredData}>
               <DownloadIcon size={13} />
               Download stored data

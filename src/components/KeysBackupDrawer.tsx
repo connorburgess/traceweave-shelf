@@ -228,8 +228,11 @@ export function KeysBackupDrawer({
     a.download = `traceweave-shelf-backup-${dateStamp}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    // Not a full backup, so it is not recorded as one.
-    if (storedDataProblem(latest)) return;
+    // Without every key it is no backup of them, so it is not recorded as one and the reminder stays.
+    if (storedDataProblem(latest) || latest.keys.items.length < latest.keys.entries.length) {
+      setKeySaved(false);
+      return;
+    }
     try {
       onBackupExported(payload.exportedAt);
       setKeySaved(false);
