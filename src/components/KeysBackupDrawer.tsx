@@ -13,7 +13,8 @@ import {
   localBackupDateStamp,
   type RestoredBackupMarker,
 } from "@/lib/card-display";
-import { exportBackupPayload, isBackupDataKey, parseBackupPayload } from "@/lib/storage";
+import { exportBackupPayload, parseBackupPayload } from "@/lib/storage";
+import { SHELF_CHANGED, UNREADABLE, storedDataProblem, type ShelfData } from "@/lib/stored-data";
 import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { CloseIcon, CopyIcon, DownloadIcon } from "./Icons";
 
@@ -56,12 +57,18 @@ interface KeysBackupDrawerProps {
   lastBackupAt: string | null;
   /** The last restore from a backup file here, if any (see backupStatus in card-display). */
   restoredBackup?: RestoredBackupMarker | null;
+  /** Set when the stored data cannot be read. Nothing can be saved then. */
+  problem?: ShelfData["keys"]["problem"];
+  /** Stored entries Shelf cannot use, which no backup holds. */
+  unusableEntries?: number;
   onGenerateNewKey: () => Promise<void>;
-  onAddTrustedKey: (sha256: string) => void;
-  onRemoveTrustedKey: (sha256: string) => void;
+  onAddTrustedKey: (sha256: string) => Promise<void>;
+  onRemoveTrustedKey: (sha256: string) => Promise<void>;
   onChangeLookbackDays: (days: number) => void;
   onBackupExported: (iso: string) => void;
-  onImportBackup: (payload: ShelfBackupPayload) => void;
+  /** What is stored at this moment, for a backup: another tab may have just saved. */
+  onReadLatest: () => ShelfData;
+  onImportBackup: (payload: ShelfBackupPayload) => Promise<void>;
 }
 
 export function KeysBackupDrawer({
@@ -75,11 +82,14 @@ export function KeysBackupDrawer({
   shelfBusy,
   lastBackupAt,
   restoredBackup = null,
+  problem = null,
+  unusableEntries = 0,
   onGenerateNewKey,
   onAddTrustedKey,
   onRemoveTrustedKey,
   onChangeLookbackDays,
   onBackupExported,
+  onReadLatest,
   onImportBackup,
 }: KeysBackupDrawerProps) {
   const [newTrustedInput, setNewTrustedInput] = useState("");
@@ -88,6 +98,7 @@ export function KeysBackupDrawer({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [replacing, setReplacing] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
   const [readingBackup, setReadingBackup] = useState(false);
   const [reviewKeys, setReviewKeys] = useState<LocalSigningKey[] | null>(null);
@@ -100,7 +111,6 @@ export function KeysBackupDrawer({
     payload: ShelfBackupPayload;
     before: Pick<KeysBackupDrawerProps, "cards" | "keys" | "trustedKeys" | "lookbackDays">;
   } | null>(null);
-  const [changedElsewhere, setChangedElsewhere] = useState(false);
   const importRequest = useRef<symbol | null>(null);
   const importButtonRef = useRef<HTMLButtonElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
@@ -110,17 +120,6 @@ export function KeysBackupDrawer({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const returnFocusRef = useRef(returnFocusTo);
-
-  // The drawer stays mounted while closed. Shelf loads its data only on page load.
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.storageArea === window.localStorage && isBackupDataKey(event.key)) {
-        setChangedElsewhere(true);
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -190,8 +189,8 @@ export function KeysBackupDrawer({
 
   const status = backupStatus(lastBackupAt, restoredBackup, cards);
   const hasActiveKey = keys.some((key) => key.status === "active");
-  const keyBlocked = changedElsewhere
-    ? "Shelf data changed in another tab. Reload before creating a key."
+  const keyBlocked = problem
+    ? UNREADABLE
     : preview
       ? "Finish reviewing the backup before creating a key."
       : shelfBusy || readingBackup
@@ -220,7 +219,8 @@ export function KeysBackupDrawer({
 
   const handleExportBackup = () => {
     setImportError(null);
-    const payload = exportBackupPayload(keys, cards, trustedKeys, lookbackDays);
+    const latest = onReadLatest();
+    const payload = exportBackupPayload(latest.keys.items, latest.cards.items, latest.trustedKeys.items, latest.lookbackDays);
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -229,6 +229,11 @@ export function KeysBackupDrawer({
     a.download = `traceweave-shelf-backup-${dateStamp}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    // Without every key it is no backup of them, so it is not recorded as one and the reminder stays.
+    if (storedDataProblem(latest) || latest.keys.items.length < latest.keys.entries.length) {
+      setKeySaved(false);
+      return;
+    }
     try {
       onBackupExported(payload.exportedAt);
       setKeySaved(false);
@@ -290,21 +295,22 @@ export function KeysBackupDrawer({
     preview.before.cards !== cards || preview.before.keys !== keys ||
     preview.before.trustedKeys !== trustedKeys || preview.before.lookbackDays !== lookbackDays
   );
-  const blockedReason = changedElsewhere
-    ? "Shelf data changed in another tab. Reload this page before importing a backup."
+  const blockedReason = problem
+    ? UNREADABLE
     : shelfChanged
-      ? "Your Shelf changed. Choose the backup again to review the new counts."
+      ? SHELF_CHANGED
       : creatingKey || shelfBusy
         ? "Wait for Shelf to finish updating."
         : null;
 
-  const confirmImport = () => {
+  const confirmImport = async () => {
     if (!preview || blockedReason) return;
     const { payload } = preview;
     dismissPreview();
     setImportError(null);
+    setReplacing(true);
     try {
-      onImportBackup(payload);
+      await onImportBackup(payload);
       setKeySaved(false);
       setKeyError(null);
       setImportSuccess(
@@ -312,10 +318,12 @@ export function KeysBackupDrawer({
       );
     } catch (err) {
       setImportError(err instanceof Error ? err.message : "Could not restore backup.");
+    } finally {
+      setReplacing(false);
     }
   };
 
-  const handleAddTrusted = (e: React.FormEvent) => {
+  const handleAddTrusted = async (e: React.FormEvent) => {
     e.preventDefault();
     setTrustedError(null);
     const clean = newTrustedInput.trim().toLowerCase();
@@ -328,7 +336,7 @@ export function KeysBackupDrawer({
       return;
     }
     try {
-      onAddTrustedKey(clean);
+      await onAddTrustedKey(clean);
       setNewTrustedInput("");
     } catch (err) {
       setTrustedError(err instanceof Error ? err.message : "Could not save trusted key.");
@@ -449,11 +457,10 @@ export function KeysBackupDrawer({
               }}
             />
           </div>
-          {changedElsewhere && (
-            <div role="alert" style={{ fontSize: "0.84rem", color: "var(--tw-mismatch)" }}>
-              Shelf data changed in another tab. Reload this page before exporting so your backup
-              includes the latest data.
-            </div>
+          {(problem || unusableEntries > 0) && (
+            <p className="field-error" style={{ margin: 0 }}>
+              A backup leaves out the stored data that Shelf cannot read.
+            </p>
           )}
           <div className="field-hint" style={{ marginTop: 0 }}>
             Backup imports accept JSON files up to{" "}
@@ -478,10 +485,11 @@ export function KeysBackupDrawer({
               <p id="backup-replacement-warning" style={{ margin: "0.65rem 0" }}>
                 <strong>This will replace your Shelf data in this browser.</strong>{" "}
                 Cards and signing keys missing from the backup will be removed.
+                {unusableEntries > 0 && " So will the stored data that Shelf cannot read."}
                 {!blockedReason && " Export your current data first to keep a copy."}
               </p>
               <table
-                hidden={changedElsewhere}
+                hidden={problem !== null}
                 aria-label="Shelf data before and after import"
                 style={{ width: "100%", textAlign: "end", fontVariantNumeric: "tabular-nums" }}
               >
@@ -523,13 +531,21 @@ export function KeysBackupDrawer({
                   className="btn btn-sm btn-danger"
                   aria-describedby="backup-replacement-warning"
                   disabled={!!blockedReason}
-                  onClick={confirmImport}
+                  onClick={() => void confirmImport()}
                 >
                   Replace Shelf data
                 </button>
               </div>
             </section>
           )}
+          {/* Always here, because a screen reader announces text only in a region it already knows. */}
+          <div
+            role="status"
+            className={replacing ? undefined : "sr-only"}
+            style={{ fontSize: "0.8rem", color: "var(--tw-text-muted)" }}
+          >
+            {replacing && "Replacing your Shelf data…"}
+          </div>
           {importError && (
             <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
               {importError}
@@ -561,7 +577,8 @@ export function KeysBackupDrawer({
             }}
           >
             <span className="field-label" style={{ marginBottom: 0 }}>
-              Your signing keys ({keys.length})
+              {/* No count while some cannot be read: 0 would say there are none. */}
+              Your signing keys{!problem && ` (${keys.length})`}
             </span>
             <button
               type="button"
@@ -628,7 +645,7 @@ export function KeysBackupDrawer({
               </div>
             </section>
           )}
-          {keySaved && !changedElsewhere && (
+          {keySaved && (
             <p role="status" className="field-hint">
               New signing key saved. Export a new backup to include it.
             </p>
@@ -639,7 +656,7 @@ export function KeysBackupDrawer({
             </div>
           )}
 
-          {keys.length === 0 ? (
+          {keys.length === 0 && problem ? null : keys.length === 0 ? (
             <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--tw-text-muted)" }}>
               A local Ed25519 key is created automatically the first time you sign a work or load
               sample cards.
@@ -772,10 +789,10 @@ export function KeysBackupDrawer({
                     type="button"
                     className="btn btn-sm btn-ghost"
                     aria-label={`Remove trusted key ${sha.slice(0, 12)}`}
-                    onClick={() => {
+                    onClick={async () => {
                       setTrustedError(null);
                       try {
-                        onRemoveTrustedKey(sha);
+                        await onRemoveTrustedKey(sha);
                       } catch (err) {
                         setTrustedError(
                           err instanceof Error ? err.message : "Could not update trusted keys.",

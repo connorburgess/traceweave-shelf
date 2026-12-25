@@ -21,7 +21,7 @@ Nobody has to wait for the limit: cancelling a job that is waiting for the engin
 
 ## Before the stored keys and cards are read
 
-The page can take a click a moment before it has read the keys, cards and settings kept in the browser. Until then its own lists are empty, and saving from them would replace what is stored. So everything that uses them waits (`storedDataRead` in `src/components/ShelfApp.tsx`): the sample cards button is disabled, Register and Verify say that Shelf is reading, and Keys & Backup opens once the keys are there.
+The page can take a click a moment before it has read the keys, cards and settings kept in the browser. Until then its own lists are empty. So everything that uses them waits (`storedDataRead` in `src/components/ShelfApp.tsx`): the sample cards button is disabled, Register and Verify say that Shelf is reading, and Keys & Backup opens once the keys are there. How saving itself protects stored data is in [stored-data.md](stored-data.md).
 
 ## Jobs
 
