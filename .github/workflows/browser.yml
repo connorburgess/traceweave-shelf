@@ -67,6 +67,11 @@ jobs:
         run: node tests/shelf-cards/browser.mjs
         env:
           CHROME_BIN: /usr/bin/google-chrome
+      - name: Stored keys and cards (two tabs, Back, unreadable data, full storage)
+        if: ${{ !cancelled() }}
+        run: node tests/stored-data/browser.mjs
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       # A second build, in its own directory, that records job phases for the test. out/ stays the normal build.
       - name: Test-build collector (job phases, engine memory, none in the normal build)
         if: ${{ !cancelled() }}

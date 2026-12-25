@@ -33,7 +33,8 @@ interface RegisterTabProps {
   /** Existing Shelf cards, used to warn before re-signing identical bytes. */
   cards?: ShelfCard[];
   onEnsureKey: () => Promise<LocalSigningKey>;
-  onCardCreated: (card: ShelfCard) => void;
+  /** Saves the card; rejects with the reason if it was not saved. */
+  onCardCreated: (card: ShelfCard) => void | Promise<void>;
   onVerifyCard: (card: ShelfCard) => void;
   /** Prevent a backup replacement while this registration may still save a card. */
   onSigningChange?: (pending: boolean) => void;
@@ -527,7 +528,7 @@ export function RegisterTab({
         sampleArtifactText: inputMode === "text" ? textInput : undefined,
       };
 
-      onCardCreated(card);
+      await onCardCreated(card);
       setCreatedCard(card);
       setConfirmDuplicate(false);
     } catch (err) {

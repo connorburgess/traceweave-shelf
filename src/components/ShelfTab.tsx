@@ -10,6 +10,7 @@ import {
 } from "@/lib/card-display";
 import { buildPlainTextCitation, buildStaticHtmlEmbed, cardAiUseLine } from "@/lib/embed";
 import { mediaCategoryLabel } from "@/lib/storage";
+import type { RemovedCard } from "@/lib/stored-data";
 import type { MediaCategory, ShelfCard } from "@/lib/types";
 import { ConcreteCard } from "./ConcreteCard";
 import { ArrowUpRightIcon, CloseIcon, CopyIcon } from "./Icons";
@@ -27,19 +28,18 @@ interface ShelfTabProps {
   onGoMatching: () => void;
   onBackUpKey: () => void;
   onVerifyCard: (card: ShelfCard) => void;
-  onDeleteCard: (card: ShelfCard) => void;
-  /** Puts removed cards back where they were, for Undo. */
-  onRestoreCards: (removed: RemovedCard[]) => void;
+  /** Resolves to what Undo needs, or null if nothing was removed. */
+  onDeleteCard: (card: ShelfCard) => Promise<RemovedCard | null>;
+  /** Puts removed cards back where they were, for Undo. Resolves to those it could not. */
+  onRestoreCards: (removed: RemovedCard[]) => Promise<RemovedCard[]>;
+  /** Why the last action here changed nothing. */
+  error?: string | null;
+  /** The stored data cannot be read, so having no cards to show does not mean there are none. */
+  unreadable?: boolean;
   /** Whether this browser holds a signing key yet ("Back up your key" waits for one). */
   hasKey: boolean;
   /** Key ids held in this browser, so a card can say it was signed with your key. */
   ownKeyIds: string[];
-}
-
-/** A removed card and its place in the stored list, for Undo. */
-export interface RemovedCard {
-  card: ShelfCard;
-  index: number;
 }
 
 /** How long Undo stays offered after Remove (paused while the pointer or focus is on it). */
@@ -66,6 +66,8 @@ export function ShelfTab({
   onVerifyCard,
   onDeleteCard,
   onRestoreCards,
+  error = null,
+  unreadable = false,
   hasKey,
   ownKeyIds,
 }: ShelfTabProps) {
@@ -79,6 +81,7 @@ export function ShelfTab({
   const undoButtonRef = useRef<HTMLButtonElement | null>(null);
   const focusUndoRef = useRef(false);
   const ownKeys = useMemo(() => new Set(ownKeyIds), [ownKeyIds]);
+  const errorRef = useRef<HTMLParagraphElement | null>(null);
   const recordPanelRef = useRef<HTMLElement | null>(null);
   const recordHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const recordOpenerRef = useRef<HTMLElement | null>(null);
@@ -113,6 +116,11 @@ export function ShelfTab({
     recordPanelRef.current?.scrollIntoView?.({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
   }, [inspectedId]);
 
+  // The control that failed can be far from the message, above all on a phone.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "center" });
+  }, [error]);
+
   // Undo is offered for UNDO_REMOVE_MS; hovering or focusing it holds the time.
   useEffect(() => {
     if (removed.length === 0 || undoPaused) return;
@@ -127,20 +135,21 @@ export function ShelfTab({
     undoButtonRef.current?.focus();
   }, [removed]);
 
-  const removeCard = (card: ShelfCard) => {
-    const index = cards.findIndex((c) => c.id === card.id);
-    if (index < 0) return;
+  const removeCard = async (card: ShelfCard) => {
+    const gone = await onDeleteCard(card);
+    if (!gone) return;
     if (inspectedId === card.id) setInspectedId(null);
-    onDeleteCard(card);
     focusUndoRef.current = true;
-    setRemoved((prev) => [...prev, { card, index }]);
+    setRemoved((prev) => [...prev, gone]);
   };
 
-  const undoRemove = () => {
+  const undoRemove = async () => {
     if (removed.length === 0) return;
-    const restored = removed;
-    onRestoreCards(restored);
-    setRemoved([]);
+    const refused = await onRestoreCards(removed);
+    const restored = removed.filter((entry) => !refused.includes(entry));
+    // A card that is not back stays here, so its record can still be downloaded.
+    setRemoved((prev) => prev.filter((entry) => !restored.includes(entry)));
+    if (restored.length === 0) return;
     setUndoPaused(false);
     // Back to the restored card (the last one removed), if the current filter shows it.
     const lastId = restored[restored.length - 1].card.id;
@@ -209,7 +218,7 @@ export function ShelfTab({
             <span className="undo-toast-hint">You can undo this for 10 seconds.</span>
           </p>
           <div className="undo-toast-actions">
-            <button ref={undoButtonRef} type="button" className="btn btn-sm btn-primary" onClick={undoRemove}>
+            <button ref={undoButtonRef} type="button" className="btn btn-sm btn-primary" onClick={() => void undoRemove()}>
               Undo
             </button>
             {removed.length === 1 && (
@@ -234,6 +243,23 @@ export function ShelfTab({
       )}
     </div>
   );
+
+  const errorLine = error && (
+    <p ref={errorRef} role="alert" className="field-error">
+      {error}
+    </p>
+  );
+
+  if (cards.length === 0 && unreadable) {
+    return (
+      <>
+        <h1 className="section-title">Your Shelf</h1>
+        <p className="section-lead">Your cards cannot be shown.</p>
+        {errorLine}
+        {undoToast}
+      </>
+    );
+  }
 
   if (cards.length === 0) {
     return (
@@ -316,6 +342,7 @@ export function ShelfTab({
                 <ArrowUpRightIcon size={12} />
               </a>
             </p>
+            {errorLine}
           </div>
 
           {/* Illustrations only: Register asks for the kind of work. */}
@@ -388,6 +415,7 @@ export function ShelfTab({
         </div>
       </div>
 
+      {errorLine}
       {hasSamples && (
         <p className="sample-note">
           <strong>Sample cards are fictional works.</strong> Shelf signed them with your own key
@@ -451,7 +479,7 @@ export function ShelfTab({
                   signedWithOwnKey={ownKeys.has(card.keyid)}
                   onInspect={openRecord}
                   onVerify={onVerifyCard}
-                  onDelete={removeCard}
+                  onDelete={(removedCard) => void removeCard(removedCard)}
                 />
                 {inspectedCard?.id === card.id && (
             <section
