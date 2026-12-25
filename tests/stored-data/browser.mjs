@@ -199,17 +199,34 @@ for (const [what, count, room] of [['the counter goes up', '1', 5000], ['with no
     await b.fill('from the other tab'); await b.click('Sign & save to Shelf'); await b.wait('window.__signing===true');
     await a.evaluate(fill(room)); const before = await stored();
     // The backup's one small card is written first; then its key, longer than all the cards, does not fit.
-    await a.importFile(backup([{ ...K3, label: 'z'.repeat(1_300_000) }], [madeUpCard(99, K3)])); await a.click('Replace Shelf data');
+    await a.importFile(backup([{ ...K3, label: 'z'.repeat(1_300_000) }], [madeUpCard(99, K3)]));
+    await a.evaluate(`void(window.__status=Array.from(document.querySelectorAll('[role="dialog"] [role="status"]')).filter(e=>!e.textContent))`); await a.click('Replace Shelf data');
     const half = `window.__writes.find(w=>w.k==='${CARDS}'&&w.all['${CARDS}'].length<5000)?.all`; await a.wait(`!!(${half})`);
     // The other tab still sees the half-written state, and wants to save now.
     await b.evaluate(`window.__see=${json(await a.evaluate(half))};window.__asked=0;window.__sign()`);
     if (count) await b.wait('window.__asked>=3'); // It looked, and looked again: it waits.
     else for (let i = 0; !(await held(a)).pending.includes('tw-shelf-save'); i++) { assert(i < 60, 'the other tab waits for the lock'); await delay(50); }
     assert.deepEqual(await stored(), before, 'nothing is saved on top of the half-written state');
+    if (!count) { // The lock is held for five seconds. The page says what it is doing, in a region that was there before.
+      assert.equal(await a.evaluate(`window.__status.some(e=>e.isConnected&&e.checkVisibility()&&e.offsetHeight>5&&e.textContent==='Replacing your Shelf data…')`), true);
+      await a.evaluate(`window.__status.find(e=>e.textContent).scrollIntoView({block:'center'})`); await a.shot('replacing');
+    }
     await a.evaluate(`localStorage.removeItem('filler')`); await b.evaluate('window.__see=null'); await b.says('Saved to your Shelf', 200);
     const now = await stored(); assert.equal(titles(now)[0], 'from the other tab'); assert.equal(json(parse(now, CARDS).slice(1)), before[CARDS]); assert.equal(now[KEYS], before[KEYS]);
-    await a.says('Browser local storage quota exceeded.', 200);
+    await a.says('Browser local storage quota exceeded.', 200); await a.wait(`!document.querySelector('[role="dialog"]').innerText.includes('Replacing your Shelf data')`);
   });
+// The old and new keys fit together, but not the cards, so the keys are put back. The second order starts with the cards and writes nothing.
+test('Two tabs: a put-back in the first order counts even if the second order writes nothing', { ...usual, [DAYS]: '30', [COUNT]: '1' }, async ({ tab, stored }) => {
+  const a = await tab(DEAF + RECORD), b = await tab(DEAF + LAG + HOLD_SIGN);
+  await b.fill('from the other tab'); await b.click('Sign & save to Shelf'); await b.wait('window.__signing===true');
+  await a.evaluate(fill(5000)); const before = await stored();
+  await a.importFile(backup([K1, K2, K3], [C1, C2, C3, madeUpCard(9, K3, { renderedText: 'y'.repeat(60_000) })], ['b'.repeat(64)])); await a.click('Replace Shelf data'); await a.says('Browser local storage quota exceeded.', 200);
+  const writes = await a.evaluate('window.__writes'); assert.equal(writes.filter((w) => w.k === CARDS).length, 0, 'the cards never fit'); const half = writes.find((w) => w.k === KEYS).all; assert.equal(half[KEYS], json([K1, K2, K3]));
+  // The other tab still sees the keys of the failed import, and waits.
+  await b.evaluate(`window.__see=${json(half)};window.__asked=0;window.__sign()`); await b.wait('window.__asked>=3'); assert.deepEqual(await stored(), before);
+  await b.evaluate('window.__see=null'); await b.says('Saved to your Shelf', 200);
+  const now = await stored(); assert.deepEqual(titles(now), ['from the other tab', 'Made-up work 1', 'Made-up work 2', 'Made-up work 3']); assert.equal(now[KEYS], before[KEYS]);
+});
 for (const count of ['-1', 'Infinity', '9007199254740992', '1000000000', '1.5', 'text', '', '999999999'])
   test(`A counter of "${count}" neither stops saving nor switches the protection off`, { ...usual, [COUNT]: count }, async ({ tab, stored }) => {
     const a = await tab(DEAF), b = await tab(DEAF + LAG + HOLD_SIGN), counted = (page) => page.evaluate(`localStorage.getItem('${COUNT}')`);
@@ -300,7 +317,7 @@ test('Undo keeps focus when another tab empties the Shelf', usual, async ({ tab 
 });
 
 const CANNOT_READ = 'Shelf cannot read some of the data stored in this browser. Shelf has not deleted anything and will not save over it.';
-const DOWNLOAD = 'Download the stored data to keep a copy. It is not a backup, and Shelf cannot import it. It can include your private signing keys, unencrypted. Anyone who has the file can sign as you.';
+const DOWNLOAD = 'Download the stored data to keep a copy. It is not a backup, and Shelf cannot import it. It can include your private signing keys, unencrypted. Anyone who has those keys can sign as you.';
 const WAY_OUT = "To use Shelf again, download the data first, then clear this site's data in your browser settings. This deletes the keys and cards stored here.";
 for (const [what, damage] of [
   ['cards cut short', { [CARDS]: usual[CARDS].slice(0, -9) + '\ud800' }],

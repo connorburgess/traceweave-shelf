@@ -35,7 +35,8 @@ export function StoredDataNotice({ data }: { data: ShelfData }) {
             </p>
             <p>
               Download the stored data to keep a copy. It is not a backup, and Shelf cannot import it. It can
-              include your private signing keys, unencrypted. Anyone who has the file can sign as you.
+              include your private signing keys, unencrypted. Anyone who has those keys can
+              sign as you.
             </p>
             {problem && (
               <p>

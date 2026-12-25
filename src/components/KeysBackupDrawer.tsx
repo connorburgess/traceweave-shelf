@@ -98,6 +98,7 @@ export function KeysBackupDrawer({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [replacing, setReplacing] = useState(false);
   const [creatingKey, setCreatingKey] = useState(false);
   const [readingBackup, setReadingBackup] = useState(false);
   const [reviewKeys, setReviewKeys] = useState<LocalSigningKey[] | null>(null);
@@ -307,6 +308,7 @@ export function KeysBackupDrawer({
     const { payload } = preview;
     dismissPreview();
     setImportError(null);
+    setReplacing(true);
     try {
       await onImportBackup(payload);
       setKeySaved(false);
@@ -316,6 +318,8 @@ export function KeysBackupDrawer({
       );
     } catch (err) {
       setImportError(err instanceof Error ? err.message : "Could not restore backup.");
+    } finally {
+      setReplacing(false);
     }
   };
 
@@ -534,6 +538,14 @@ export function KeysBackupDrawer({
               </div>
             </section>
           )}
+          {/* Always here, because a screen reader announces text only in a region it already knows. */}
+          <div
+            role="status"
+            className={replacing ? undefined : "sr-only"}
+            style={{ fontSize: "0.8rem", color: "var(--tw-text-muted)" }}
+          >
+            {replacing && "Replacing your Shelf data…"}
+          </div>
           {importError && (
             <div role="alert" style={{ fontSize: "0.8rem", color: "var(--tw-mismatch)" }}>
               {importError}
