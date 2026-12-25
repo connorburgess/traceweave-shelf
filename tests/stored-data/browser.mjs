@@ -210,13 +210,13 @@ for (const [what, count, room] of [['the counter goes up', '1', 5000], ['with no
   });
 for (const count of ['-1', 'Infinity', '9007199254740992', '1000000000', '1.5', 'text', '', '999999999'])
   test(`A counter of "${count}" neither stops saving nor switches the protection off`, { ...usual, [COUNT]: count }, async ({ tab, stored }) => {
-    const a = await tab(DEAF), b = await tab(DEAF + LAG + HOLD_SIGN), counted = () => a.evaluate(`localStorage.getItem('${COUNT}')`);
+    const a = await tab(DEAF), b = await tab(DEAF + LAG + HOLD_SIGN), counted = (page) => page.evaluate(`localStorage.getItem('${COUNT}')`);
     await b.fill('from the other tab'); await b.click('Sign & save to Shelf'); await b.wait('window.__signing===true');
     const old = await a.evaluate('Object.fromEntries(Object.entries(localStorage))');
-    await a.remove('made-up-1'); const first = count === '999999999' ? '0' : '1'; assert.equal(await counted(), first);
+    await a.remove('made-up-1'); const first = count === '999999999' ? '0' : '1'; assert.equal(await counted(a), first);
     // The other tab does not see that save yet.
     await b.evaluate(`window.__see=${json(old)};window.__asked=0;window.__sign()`); await b.wait('window.__asked>=3'); await b.evaluate('window.__see=null'); await b.says('Saved to your Shelf', 200);
-    assert.deepEqual(titles(await stored()), ['from the other tab', 'Made-up work 2', 'Made-up work 3']); assert.equal(await counted(), String(Number(first) + 1));
+    assert.deepEqual(titles(await stored()), ['from the other tab', 'Made-up work 2', 'Made-up work 3']); assert.equal(await counted(b), String(Number(first) + 1)); // Asked of the tab that saved: the other sees it a moment later.
   });
 test('Each save writes the counter once, and last', { ...usual, [KEYS]: json([K1, ...Array(40).fill(K2)]) }, async ({ tab, stored }) => {
   const a = await tab(RECORD);
