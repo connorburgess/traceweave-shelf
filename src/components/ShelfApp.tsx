@@ -1,26 +1,34 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { generateLocalEd25519Key } from "@/lib/crypto";
 import {
   buildVerifierPolicy,
-  ensureActiveLocalKey,
   generateSampleShelfCards,
   loadLastBackupAt,
-  loadLookbackDays,
   loadRestoredBackup,
-  loadStoredCards,
-  loadStoredKeys,
-  loadTrustedKeys,
   saveLastBackupAt,
-  saveLookbackDays,
   saveRestoredBackup,
-  saveStoredCards,
-  saveStoredKeys,
-  saveTrustedKeys,
 } from "@/lib/storage";
+import {
+  NO_SHELF_DATA,
+  addCard,
+  addTrustedKey,
+  ensureActiveLocalKey,
+  importBackup,
+  readShelfData,
+  removeCard,
+  removeTrustedKey,
+  replaceSampleCards,
+  restoreCards,
+  setLookbackDays,
+  storedDataProblem,
+  switchToNewKey,
+  unusableEntryCount,
+  type RemovedCard,
+  type ShelfData,
+} from "@/lib/stored-data";
 import type { RestoredBackupMarker } from "@/lib/card-display";
-import type { LocalSigningKey, ShelfBackupPayload, ShelfCard } from "@/lib/types";
+import type { ShelfBackupPayload, ShelfCard } from "@/lib/types";
 import { TestingPageTab } from "./TestingPageTab";
 import { FingerprintTab } from "./FingerprintTab";
 import { ReportReplayTab } from "./ReportReplayTab";
@@ -29,7 +37,8 @@ import { CompareTab } from "./CompareTab";
 import { ArrowUpRightIcon, KeyIcon, ThemeIcon } from "./Icons";
 import { KeysBackupDrawer } from "./KeysBackupDrawer";
 import { RegisterTab } from "./RegisterTab";
-import { ShelfTab, type RemovedCard } from "./ShelfTab";
+import { ShelfTab } from "./ShelfTab";
+import { StoredDataNotice } from "./StoredDataNotice";
 import { VerifyTab } from "./VerifyTab";
 
 import { CoreJobLease } from "@/lib/core-job";
@@ -124,9 +133,11 @@ export function ShelfApp() {
   };
   // After a registration, Register shows its own back-up prompt; the one-time notice waits until the user leaves.
   const [registerPromptShown, setRegisterPromptShown] = useState(false);
+  /** Why the last action on the Shelf tab changed nothing. */
+  const [shelfError, setShelfError] = useState<string | null>(null);
   // Leaving a tab stops an engine job that is still running there, so a hidden tab never
   // keeps working or holds the shared lease. Finished results stay and remain downloadable.
-  const setActiveTab=(tab:TabId)=>{if(tab!==activeTab){coreLease.stopRunning();setRegisterPromptShown(false);}showTab(tab);};
+  const setActiveTab=(tab:TabId)=>{if(tab!==activeTab){coreLease.stopRunning();setRegisterPromptShown(false);if(activeTab==="shelf")setShelfError(null);}showTab(tab);};
   // Activating a tab (click, Enter or Space, a link) adds a history entry, so Back and
   // Forward move between tabs. No hash already means Shelf, so going to Shelf from there replaces it.
   const selectTab = (tab: TabId) => {
@@ -148,14 +159,29 @@ export function ShelfApp() {
   const [keyNoticeDismissed, setKeyNoticeDismissed] = useState(true);
 
   // False until the effect below has read what this browser keeps. Until then the lists here are empty
-  // whatever is stored, and saving from them would replace it, so nothing that needs them may start.
+  // whatever is stored, so nothing that needs them may start.
   const [storedDataRead, setStoredDataRead] = useState(false);
-  const [cards, setCards] = useState<ShelfCard[]>([]);
-  const [keys, setKeys] = useState<LocalSigningKey[]>([]);
-  const [trustedKeys, setTrustedKeys] = useState<string[]>([]);
-  const [lookbackDays, setLookbackDays] = useState<number>(30);
+  // What this tab last read. Another tab may have saved since, so these lists are only ever shown,
+  // never saved: every save goes through src/lib/stored-data.ts, which reads again first.
+  const [data, setData] = useState<ShelfData>(NO_SHELF_DATA);
+  const { lookbackDays } = data;
+  const cards = data.cards.items, keys = data.keys.items, trustedKeys = data.trustedKeys.items;
+  const dataProblem = storedDataProblem(data);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const [restoredBackup, setRestoredBackup] = useState<RestoredBackupMarker | null>(null);
+  const refresh = useCallback(() => {
+    setData((shown) => readShelfData(shown));
+    setLastBackupAt(loadLastBackupAt());
+    setRestoredBackup((shown) => loadRestoredBackup() ?? shown);
+  }, []);
+  /** Saves one change, then shows what is stored, whether or not it worked. */
+  const saving = async <T,>(change: Promise<T>): Promise<T> => {
+    try {
+      return await change;
+    } finally {
+      refresh();
+    }
+  };
 
   const [registering, setRegistering] = useState(false);
   const [loadingSamples, setLoadingSamples] = useState(false);
@@ -169,12 +195,7 @@ export function ShelfApp() {
       if (currentAttr === "dark" || currentAttr === "light") {
         setTheme(currentAttr);
       }
-      setCards(loadStoredCards());
-      setKeys(loadStoredKeys());
-      setTrustedKeys(loadTrustedKeys());
-      setLookbackDays(loadLookbackDays());
-      setLastBackupAt(loadLastBackupAt());
-      setRestoredBackup(loadRestoredBackup());
+      refresh();
       setStoredDataRead(true);
       try {
         setKeyNoticeDismissed(window.localStorage.getItem(KEY_NOTICE_DISMISSED) === "1");
@@ -187,7 +208,24 @@ export function ShelfApp() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refresh]);
+
+  // Show what another tab saved: when it saves, when this tab is looked at again, and when Back
+  // restores this page as it was left.
+  useEffect(() => {
+    if (!storedDataRead) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith("tw_shelf_")) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [storedDataRead, refresh]);
 
   // Back, Forward, or an edited #hash selects the matching tab. Other hashes (the skip link) are ignored.
   useEffect(() => {
@@ -260,70 +298,50 @@ export function ShelfApp() {
     [keys, trustedKeys, lookbackDays],
   );
 
-  const handleEnsureKey = useCallback(async () => {
-    const res = await ensureActiveLocalKey(keys);
-    setKeys(res.keys);
-    return res.activeKey;
-  }, [keys]);
-
   const handleCloseDrawer = useCallback(() => {
     setDrawerOpen(false);
   }, []);
 
-  const handleGenerateNewKey = async () => {
-    const retired = keys.map((k) =>
-      k.status === "active" ? { ...k, status: "retired" as const } : k,
-    );
-    const fresh = await generateLocalEd25519Key(`Device key ${retired.length + 1}`);
-    const next = [fresh, ...retired];
-    saveStoredKeys(next);
-    setKeys(next);
+  /** Runs an action of the Shelf tab; if it fails, the tab says why. */
+  const onShelf = async <T,>(what: string, action: () => Promise<T>): Promise<T | null> => {
+    setShelfError(null);
+    try {
+      return await action();
+    } catch (err) {
+      setShelfError(`${what} ${err instanceof Error ? err.message : "Something went wrong."}`);
+      return null;
+    }
   };
 
   const handleLoadSamples = async () => {
     setLoadingSamples(true);
-    try {
-      const { activeKey: key, keys: nextKeys } = await ensureActiveLocalKey(keys);
-      setKeys(nextKeys);
-      const nextPolicy = buildVerifierPolicy(nextKeys, trustedKeys, lookbackDays);
-      const samples = await generateSampleShelfCards(key, nextPolicy);
-      const withoutOldSamples = cards.filter((c) => !c.isSample);
-      const merged = [...withoutOldSamples, ...samples];
-      saveStoredCards(merged);
-      setCards(merged);
-    } finally {
-      setLoadingSamples(false);
-    }
+    await onShelf("The sample cards were not added.", async () => {
+      const key = await saving(ensureActiveLocalKey());
+      const now = readShelfData();
+      const nextPolicy = buildVerifierPolicy(now.keys.items, now.trustedKeys.items, now.lookbackDays);
+      await saving(replaceSampleCards(await generateSampleShelfCards(key, nextPolicy)));
+    });
+    setLoadingSamples(false);
   };
 
-  const handleClearSamples = () => {
-    const next = cards.filter((c) => !c.isSample);
-    saveStoredCards(next);
-    setCards(next);
-  };
+  const handleClearSamples = () =>
+    onShelf("The sample cards were not cleared.", () => saving(replaceSampleCards([])));
 
-  const handleCardCreated = (card: ShelfCard) => {
-    const next = [card, ...cards];
-    saveStoredCards(next);
-    setCards(next);
+  const handleCardCreated = async (card: ShelfCard) => {
+    await saving(addCard(card));
     setRegisterPromptShown(true);
   };
 
-  const handleDeleteCard = (card: ShelfCard) => {
-    const next = cards.filter((c) => c.id !== card.id);
-    saveStoredCards(next);
-    setCards(next);
-  };
+  const handleDeleteCard = (card: ShelfCard) =>
+    onShelf("The card was not removed.", () => saving(removeCard(card.id)));
 
-  // Undo after Remove: each card goes back to the place it was removed from.
-  const handleRestoreCards = (removed: RemovedCard[]) => {
-    const next = [...cards];
-    for (const { card, index } of [...removed].reverse()) {
-      if (next.some((c) => c.id === card.id)) continue;
-      next.splice(Math.min(index, next.length), 0, card);
+  /** Undo after Remove. Returns the cards that are not back. */
+  const handleRestoreCards = async (removed: RemovedCard[]) => {
+    const refused = (await onShelf("The card was not put back.", () => saving(restoreCards(removed)))) ?? removed;
+    if (refused.length > 0) {
+      setShelfError((said) => said ?? "The card was not put back. The key that signed it is no longer in this browser.");
     }
-    saveStoredCards(next);
-    setCards(next);
+    return refused;
   };
 
   const handleVerifyCard = (card: ShelfCard) => {
@@ -331,32 +349,8 @@ export function ShelfApp() {
     selectTab("verify");
   };
 
-  const handleImportBackup = (payload: ShelfBackupPayload) => {
-    // Persist before updating state; roll back stored keys if card storage overflows quota.
-    const prevKeys = keys;
-    const prevCards = cards;
-    const prevTrusted = trustedKeys;
-    const prevLookback = lookbackDays;
-    try {
-      saveStoredKeys(payload.keys);
-      saveStoredCards(payload.cards);
-      saveTrustedKeys(payload.trustedKeys);
-      saveLookbackDays(payload.compromiseLookbackDays);
-    } catch (err) {
-      try {
-        saveStoredKeys(prevKeys);
-        saveStoredCards(prevCards);
-        saveTrustedKeys(prevTrusted);
-        saveLookbackDays(prevLookback);
-      } catch {
-        // best-effort rollback
-      }
-      throw err;
-    }
-    setKeys(payload.keys);
-    setCards(payload.cards);
-    setTrustedKeys(payload.trustedKeys);
-    setLookbackDays(payload.compromiseLookbackDays);
+  const handleImportBackup = async (payload: ShelfBackupPayload) => {
+    await saving(importBackup(payload, data));
     // The restored cards are in a backup already; only cards added after this need a new one.
     const marker: RestoredBackupMarker = {
       restoredAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
@@ -407,7 +401,9 @@ export function ShelfApp() {
             loadingSamples={loadingSamples}
             storedDataRead={storedDataRead}
             onLoadSamples={() => void handleLoadSamples()}
-            onClearSamples={handleClearSamples}
+            onClearSamples={() => void handleClearSamples()}
+            error={shelfError}
+            unreadable={dataProblem !== null}
             onGoRegister={() => selectTab("register")}
             onGoVerify={() => selectTab("verify")}
             onGoMatching={() => selectTab("testing")}
@@ -426,7 +422,7 @@ export function ShelfApp() {
             activeKey={activeKey}
             policy={policy}
             cards={cards}
-            onEnsureKey={handleEnsureKey}
+            onEnsureKey={() => saving(ensureActiveLocalKey())}
             onCardCreated={handleCardCreated}
             onSigningChange={setRegistering}
             onVerifyCard={handleVerifyCard}
@@ -656,6 +652,7 @@ export function ShelfApp() {
       )}
 
       <main id="main-content" tabIndex={-1} className="main-content">
+        <StoredDataNotice data={data} />
         {WORKSPACE_TABS.map((tab) => (
           <div
             key={tab.id}
@@ -724,20 +721,18 @@ export function ShelfApp() {
         lookbackDays={lookbackDays}
         lastBackupAt={lastBackupAt}
         restoredBackup={restoredBackup}
-        onGenerateNewKey={handleGenerateNewKey}
-        onAddTrustedKey={(sha) => {
-          const next = Array.from(new Set([...trustedKeys, sha]));
-          saveTrustedKeys(next);
-          setTrustedKeys(next);
-        }}
-        onRemoveTrustedKey={(sha) => {
-          const next = trustedKeys.filter((k) => k !== sha);
-          saveTrustedKeys(next);
-          setTrustedKeys(next);
-        }}
+        problem={dataProblem}
+        unusableEntries={unusableEntryCount(data)}
+        onGenerateNewKey={() => saving(switchToNewKey(data))}
+        onAddTrustedKey={(sha) => saving(addTrustedKey(sha))}
+        onRemoveTrustedKey={(sha) => saving(removeTrustedKey(sha))}
         onChangeLookbackDays={(days) => {
-          saveLookbackDays(days);
           setLookbackDays(days);
+          refresh();
+        }}
+        onReadLatest={() => {
+          refresh();
+          return readShelfData();
         }}
         onBackupExported={(iso) => {
           saveLastBackupAt(iso);

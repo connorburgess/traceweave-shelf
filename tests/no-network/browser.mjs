@@ -378,7 +378,7 @@ try {
       assert(await p.evaluate('window.__clicks>0'), 'the button was clicked'); await addedCards(p);
     }, { init: `${seeded}{window.__clicks=0;const c=new MessageChannel(),end=performance.now()+5000;c.port1.onmessage=()=>{const b=${samplesButton};if(b&&Object.keys(b).some(k=>k.startsWith('__reactProps'))){b.click();window.__clicks++;}if((b||!window.__clicks)&&performance.now()<end)c.port2.postMessage(0);};c.port2.postMessage(0);}` });
     await load('Stored data: the sample cards wait until it is read', 'serve', async (p) => {
-      assert.equal(await p.evaluate(`typeof window.__read`), 'function', 'reading is held');
+      await p.wait(`typeof window.__read==='function'`); // The page starts to read a moment after it takes clicks; from then on reading is held.
       await p.evaluate(`${samplesButton}.click()`); await reaches(p, 'ready'); await delay(500);
       await untouched(p); assert.equal(await p.evaluate(`${samplesButton}.disabled`), true);
       await p.evaluate('window.__read()'); await p.wait(`document.querySelectorAll('[data-card-id]').length===2`);
@@ -399,8 +399,8 @@ try {
       const opener = `document.querySelector('.header-actions button[aria-haspopup="dialog"]')`, dialog = `document.querySelector('[role="dialog"]')`;
       await p.evaluate(`${opener}.focus();${opener}.click()`); await delay(100);
       if (await p.evaluate(`!!${dialog}`)) { await p.click('Generate key'); await p.wait(`${dialog}.innerText.includes('New signing key saved')`); }
-      await untouched(p); assert.equal(await p.evaluate(`!!${dialog}`), false);
-      await p.evaluate('window.__read()'); await p.wait(`!!${dialog}`); assert.equal(await p.evaluate(`${dialog}.innerText.toLowerCase().includes('your signing keys (2)')`), true);
+      await untouched(p); assert.equal(await p.evaluate(`!!${dialog}`), false); assert.equal(await p.evaluate(`${opener}.getAttribute('aria-expanded')`), 'false', 'not said to be open before it is');
+      await p.evaluate('window.__read()'); await p.wait(`!!${dialog}`); assert.equal(await p.evaluate(`${opener}.getAttribute('aria-expanded')`), 'true'); assert.equal(await p.evaluate(`${dialog}.innerText.toLowerCase().includes('your signing keys (2)')`), true);
       await p.evaluate(`${dialog}.querySelector('[aria-label="Close drawer"]').click()`); assert.equal(await p.evaluate(`document.activeElement===${opener}`), true, 'focus goes back to the button');
       await untouched(p);
     }, early);
@@ -456,7 +456,11 @@ try {
           for (let width = 320; width <= 1400; width += 20) {
             await p.call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
             // `tap` is the height of Try again that takes a tap: from its top edge to its bottom edge, not covered by anything.
-            found[width] = await p.evaluate(`(()=>{const b=${p.button('Try again')},r=b?.getBoundingClientRect(),on=(y)=>document.elementFromPoint(r.x+r.width/2,y)===b;return {height:document.querySelector('.local-strip').getBoundingClientRect().height,tap:r&&on(r.top+1)&&on(r.bottom-1)?r.height:0};})()`);
+            // `covered` is how far Try again reaches over a line of the text that stands above or below it.
+            found[width] = await p.evaluate(`(()=>{const b=${p.button('Try again')},r=b?.getBoundingClientRect(),on=(y)=>document.elementFromPoint(r.x+r.width/2,y)===b;
+              const text=b?.parentElement.querySelector('[role="alert"]');
+              const covered=text?Math.max(0,...Array.from(text.getClientRects(),l=>Math.min(l.right,r.right)-Math.max(l.left,r.left)>0?Math.min(l.bottom,r.bottom)-Math.max(l.top,r.top):0)):0;
+              return {height:document.querySelector('.local-strip').getBoundingClientRect().height,tap:r&&on(r.top+1)&&on(r.bottom-1)?r.height:0,covered};})()`);
           }
           return found;
         };
@@ -467,6 +471,7 @@ try {
         const after = await measure(), moved = Object.keys(before).filter((width) => Math.abs(after[width].height - before[width].height) >= 1);
         assert.equal(moved.map((width) => `${width}: ${after[width].height - before[width].height}`).join(', '), '', 'widths at which it moved');
         if (ends !== 'ready') assert.equal(Object.keys(after).filter((width) => after[width].tap < 28).join(' '), '', 'widths at which Try again is too small to tap');
+        assert.equal(Object.keys(after).filter((width) => after[width].covered > 0.5).map((width) => `${width}: ${after[width].covered}`).join(', '), '', 'widths at which Try again covers the text');
       }, options);
   }
 

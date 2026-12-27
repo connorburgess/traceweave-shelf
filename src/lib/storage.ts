@@ -1,4 +1,4 @@
-import { createSignedRegistrationBundle, generateLocalEd25519Key } from "./crypto";
+import { createSignedRegistrationBundle } from "./crypto";
 import {
   BACKUP_MAX_CARDS,
   BACKUP_MAX_KEYS,
@@ -15,34 +15,79 @@ import type {
 import { runOfflineVerify } from "./page-load";
 import type { RestoredBackupMarker } from "./card-display";
 
-const STORAGE_KEYS = {
+export const STORAGE_KEYS = {
   cards: "tw_shelf_cards_v1",
   keys: "tw_shelf_keys_v1",
   trustedKeys: "tw_shelf_trusted_keys_v1",
   lookbackDays: "tw_shelf_lookback_days_v1",
   lastBackupAt: "tw_shelf_last_backup_v1",
   restoredBackup: "tw_shelf_restored_backup_v1",
+  /** How many times Shelf has saved (src/lib/stored-data.ts). */
+  saveCount: "tw_shelf_save_count_v1",
 } as const;
 
-/** A null storage event key means another document cleared storage. */
-export function isBackupDataKey(key: string | null): boolean {
-  return key === null || key === STORAGE_KEYS.keys || key === STORAGE_KEYS.cards ||
-    key === STORAGE_KEYS.trustedKeys || key === STORAGE_KEYS.lookbackDays;
+/**
+ * One stored list. `problem` is set when the list as a whole cannot be used: "damaged" is text that is
+ * not a list, "blocked" is a browser that refuses to read. Neither is an empty list, and nothing may
+ * be saved over it (src/lib/stored-data.ts).
+ */
+export interface StoredList<T> {
+  /** The stored text exactly as it is; null when nothing is stored or it cannot be read. */
+  raw: string | null;
+  /** Every entry in its stored place, including those Shelf cannot use. A save writes these back. */
+  entries: unknown[];
+  /** The entries Shelf can use. */
+  items: T[];
+  problem: "damaged" | "blocked" | null;
 }
 
-export function loadStoredCards(): ShelfCard[] {
-  if (typeof window === "undefined") return [];
+export function readStoredList<T>(key: string, usable: (entry: unknown) => entry is T): StoredList<T> {
+  let raw: string | null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.cards);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ShelfCard[]) : [];
+    raw = window.localStorage.getItem(key);
   } catch {
-    return [];
+    return { raw: null, entries: [], items: [], problem: "blocked" };
   }
+  if (!raw) return { raw, entries: [], items: [], problem: null };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return { raw, entries: parsed, items: parsed.filter(usable), problem: null };
+  } catch {
+    // Not JSON: damaged, like JSON that is not a list.
+  }
+  return { raw, entries: [], items: [], problem: "damaged" };
 }
 
-function writeStorageItem(key: string, value: string): void {
+const isText = (value: unknown): value is string => typeof value === "string";
+const isTextOrAbsent = (value: unknown) => value === undefined || value === null || isText(value);
+
+/** Only what the page needs to show the card without failing. An import checks more (validateShelfCard). */
+export function isUsableCard(entry: unknown): entry is ShelfCard {
+  if (!isPlainObject(entry)) return false;
+  const { aiUse } = entry;
+  return (
+    [entry.id, entry.twRef, entry.title, entry.subjectName, entry.artifactSha256, entry.keyid].every(isText) &&
+    VALID_MEDIA_CATEGORIES.has(entry.mediaCategory as MediaCategory) &&
+    isPlainObject(entry.bundle) &&
+    [entry.registeredAt, entry.claimedCreatedAt, entry.notAfterUtc, entry.renderedText, entry.sampleArtifactText].every(isTextOrAbsent) &&
+    (aiUse === undefined || aiUse === null || (isPlainObject(aiUse) && isTextOrAbsent(aiUse.tool)))
+  );
+}
+
+/** Only what the page needs to show the key and sign with it. */
+export function isUsableKey(entry: unknown): entry is LocalSigningKey {
+  return (
+    isPlainObject(entry) &&
+    [entry.keyid, entry.keySha256, entry.publicKeyHex, entry.privateKeyPkcs8Base64].every(isText) &&
+    [entry.label, entry.createdAt, entry.status].every(isTextOrAbsent)
+  );
+}
+
+export function isUsableTrustedKey(entry: unknown): entry is string {
+  return isText(entry);
+}
+
+export function writeStorageItem(key: string, value: string): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(key, value);
@@ -56,40 +101,10 @@ function writeStorageItem(key: string, value: string): void {
   }
 }
 
-export function saveStoredCards(cards: ShelfCard[]): void {
-  writeStorageItem(STORAGE_KEYS.cards, JSON.stringify(cards));
-}
-
+/** The keys Shelf can use. To change what is stored, use src/lib/stored-data.ts. */
 export function loadStoredKeys(): LocalSigningKey[] {
   if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.keys);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as LocalSigningKey[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveStoredKeys(keys: LocalSigningKey[]): void {
-  writeStorageItem(STORAGE_KEYS.keys, JSON.stringify(keys));
-}
-
-export function loadTrustedKeys(): string[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.trustedKeys);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as string[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveTrustedKeys(trustedKeys: string[]): void {
-  writeStorageItem(STORAGE_KEYS.trustedKeys, JSON.stringify(trustedKeys));
+  return readStoredList(STORAGE_KEYS.keys, isUsableKey).items;
 }
 
 export function loadLookbackDays(): number {
@@ -101,10 +116,6 @@ export function loadLookbackDays(): number {
   } catch {
     return 30;
   }
-}
-
-export function saveLookbackDays(days: number): void {
-  writeStorageItem(STORAGE_KEYS.lookbackDays, String(days));
 }
 
 export function loadLastBackupAt(): string | null {
@@ -164,19 +175,6 @@ export function buildVerifierPolicy(
     compromiseLookbackSeconds: lookbackDays * 86400,
     verificationTime: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
   };
-}
-
-export async function ensureActiveLocalKey(
-  existingKeys: LocalSigningKey[],
-): Promise<{ activeKey: LocalSigningKey; keys: LocalSigningKey[] }> {
-  const existing = existingKeys.find((k) => k.status === "active");
-  if (existing) {
-    return { activeKey: existing, keys: existingKeys };
-  }
-  const fresh = await generateLocalEd25519Key("Primary browser key");
-  const next = [fresh, ...existingKeys];
-  saveStoredKeys(next);
-  return { activeKey: fresh, keys: next };
 }
 
 export function exportBackupPayload(

@@ -443,11 +443,14 @@ try {
   await wait(`!!document.querySelector('[role="dialog"]')`);
   assert(await evaluate(`!${preview} && window.restoreUnchanged()`));
 
-  // A storage notification from another tab invalidates the old counts until reload.
+  // A change made in another tab invalidates the counts under review.
   await chooseBackup(emptyFile);
-  await evaluate(`window.dispatchEvent(new StorageEvent('storage', { key: 'tw_shelf_keys_v1', storageArea: localStorage }))`);
+  const trusted = (text) => evaluate(`localStorage.setItem('tw_shelf_trusted_keys_v1', ${JSON.stringify(text)}); window.dispatchEvent(new StorageEvent('storage', { key: 'tw_shelf_trusted_keys_v1', storageArea: localStorage }))`);
+  const trustedBefore = await evaluate(`localStorage.getItem('tw_shelf_trusted_keys_v1')`);
+  await trusted(JSON.stringify(['c'.repeat(64)]));
   await wait(`${button('Replace Shelf data', preview)}?.disabled`);
-  assert(await evaluate(`document.querySelector('[role="dialog"]').innerText.includes('Reload this page before exporting')`));
+  assert(await evaluate(`document.querySelector('[role="dialog"]').innerText.includes('Your Shelf changed. Choose the backup again to review the new counts.')`));
+  if (trustedBefore === null) await evaluate(`localStorage.removeItem('tw_shelf_trusted_keys_v1')`); else await trusted(trustedBefore);
   assert(await evaluate('window.restoreUnchanged()'));
   await load(origin + '/');
   await click(keysButton);
